@@ -244,6 +244,10 @@ export default {
 			isScanning: false,
 			connectedDevice: '',
 			connectedDeviceId: '',
+			// 新增：记录服务与特征ID，便于数据交互
+			connectedServiceId: '',
+			notifyCharacteristicId: '',
+			writeCharacteristicId: '',
 			devices: [],
 			latestData: null,
 			dataTimer: null,
@@ -278,7 +282,14 @@ export default {
 		if (typeof this.safeAppendDebug !== 'function') {
 			this.safeAppendDebug = ((typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : {}))).safeAppendDebug
 		}
-		this.initBluetooth()
+		// 提前注册蓝牙监听器，避免未注册导致的通知丢失
+		if (typeof this.startBluetoothListeners === 'function') {
+			this.startBluetoothListeners()
+		}
+		// App 端初始化蓝牙（H5 跳过）
+		if (typeof plus !== 'undefined' && typeof this.initBluetooth === 'function') {
+			this.initBluetooth()
+		}
 	},
 	
 	onUnload() {
@@ -376,14 +387,26 @@ export default {
 			// 监听特征值变化
 			uni.onBLECharacteristicValueChange((res) => {
 				try {
-					// 使用全局调试函数确保在异步回调中正常工作
-					if (typeof global.safeAppendDebug === 'function') {
-						global.safeAppendDebug('notify', { serviceId: res.serviceId, characteristicId: res.characteristicId, len: res.value ? res.value.byteLength : 0, hex: self.toHex(res.value, 64) })
-					} else if (self && typeof self.safeAppendDebug === 'function') {
-						self.safeAppendDebug('notify', { serviceId: res.serviceId, characteristicId: res.characteristicId, len: res.value ? res.value.byteLength : 0, hex: self.toHex(res.value, 64) })
-					} else {
-						console.log(`${new Date().toLocaleTimeString()} notify:`, { serviceId: res.serviceId, characteristicId: res.characteristicId, len: res.value ? res.value.byteLength : 0 })
+					const hex = self.toHex(res.value, 64)
+					let str = ''
+					try { 
+						// 使用兼容的字符串转换方法
+						str = self.arrayBufferToString(res.value)
+					} catch (e) { 
+						str = '[无法解码为UTF-8]' 
 					}
+					
+					// 增强的控制台输出，同时显示 hex 和字符串
+					console.log(`[Notify] service=${res.serviceId} char=${res.characteristicId} len=${res.value ? res.value.byteLength : 0} hex=${hex} str=${str}`)
+					
+					// 使用安全的全局函数调用，避免 global 未定义错误
+					const g = (typeof globalThis !== 'undefined') ? globalThis : (typeof window !== 'undefined' ? window : (typeof global !== 'undefined' ? global : {}))
+					if (g && typeof g.safeAppendDebug === 'function') {
+						g.safeAppendDebug('notify', { serviceId: res.serviceId, characteristicId: res.characteristicId, len: res.value ? res.value.byteLength : 0, hex, str })
+					} else if (self && typeof self.safeAppendDebug === 'function') {
+						self.safeAppendDebug('notify', { serviceId: res.serviceId, characteristicId: res.characteristicId, len: res.value ? res.value.byteLength : 0, hex, str })
+					}
+					
 					if (self && typeof self.parseBluetoothData === 'function') {
 						self.parseBluetoothData(res.value)
 					}
@@ -512,6 +535,8 @@ export default {
 		async requestPermissions() {
 			const sys = uni.getSystemInfoSync()
 			const isAndroid = sys.platform === 'android'
+			const self = this // 保存 this 引用，避免异步回调中丢失上下文
+			
 			if (typeof plus !== 'undefined' && isAndroid) {
 				try {
 					const m = (sys.system || '').match(/Android\s+(\d+)/i)
@@ -524,20 +549,35 @@ export default {
 						plus.android.requestPermissions(
 							perms,
 							(e) => {
-							this.safeAppendDebug('perm:result', { granted: e.granted, denied: e.denied, askAgain: e.askAgain })
-							if (e.denied && e.denied.length) {
-								uni.showModal({ title: '权限不足', content: '蓝牙/定位权限未授予，扫描可能失败。请在系统设置中授予权限。', showCancel: false })
+								// 使用 self 引用避免 this 上下文丢失
+								if (self && typeof self.safeAppendDebug === 'function') {
+									self.safeAppendDebug('perm:result', { granted: e.granted, denied: e.denied, askAgain: e.askAgain })
+								} else {
+									console.log('权限结果:', { granted: e.granted, denied: e.denied, askAgain: e.askAgain })
+								}
+								if (e.denied && e.denied.length) {
+									uni.showModal({ title: '权限不足', content: '蓝牙/定位权限未授予，扫描可能失败。请在系统设置中授予权限。', showCancel: false })
+								}
+								resolve(true)
+							},
+							(err) => {
+								// 使用 self 引用避免 this 上下文丢失
+								if (self && typeof self.safeAppendDebug === 'function') {
+									self.safeAppendDebug('perm:error', err)
+								} else {
+									console.log('权限错误:', err)
+								}
+								resolve(false)
 							}
-							resolve(true)
-						},
-						(err) => {
-							this.safeAppendDebug('perm:error', err)
-							resolve(false)
-						}
-					)
-				})
+						)
+					})
 				} catch (e) {
-					this.safeAppendDebug('perm:exception', e)
+					// 使用 self 引用避免 this 上下文丢失
+					if (self && typeof self.safeAppendDebug === 'function') {
+						self.safeAppendDebug('perm:exception', e)
+					} else {
+						console.log('权限异常:', e)
+					}
 				}
 			} else {
 				try {
@@ -609,44 +649,63 @@ export default {
 				uni.showToast({ title: '蓝牙未初始化', icon: 'none' })
 				return
 			}
+			
+			const self = this // 保存 this 引用，避免异步回调中丢失上下文
 			this.isScanning = true
 			this.devices = []
 			this.safeAppendDebug('scan:start', {})
+			
 			uni.startBluetoothDevicesDiscovery({
 				allowDuplicatesKey: false,
 				success: () => {
 					uni.showToast({ title: '开始扫描设备', icon: 'none' })
-					setTimeout(() => { this.stopScan() }, 10000)
+					setTimeout(() => { self.stopScan() }, 10000)
 					// 设备发现监听
 					uni.onBluetoothDeviceFound((res) => {
 						const list = res.devices || (res.device ? [res.device] : [])
-						this.safeAppendDebug('onBluetoothDeviceFound', list)
-						list.forEach(raw => this.upsertDevice(raw))
+						// 使用安全的全局函数调用，避免 global 未定义错误
+						const g = (typeof globalThis !== 'undefined') ? globalThis : (typeof window !== 'undefined' ? window : (typeof global !== 'undefined' ? global : {}))
+						if (g && typeof g.safeAppendDebug === 'function') {
+							g.safeAppendDebug('onBluetoothDeviceFound', list)
+						} else if (self && typeof self.safeAppendDebug === 'function') {
+							self.safeAppendDebug('onBluetoothDeviceFound', list)
+						} else {
+							console.log('发现设备:', list)
+						}
+						list.forEach(raw => self.upsertDevice(raw))
 					})
 					// 轮询已发现设备列表（防止某些机型事件遗漏）
-					this.scanPollTimer = setInterval(() => {
+					self.scanPollTimer = setInterval(() => {
 						uni.getBluetoothDevices({
 							success: (res) => {
-								this.safeAppendDebug('getBluetoothDevices', res.devices)
-								(res.devices || []).forEach(d => this.upsertDevice(d))
+								// 使用安全的全局函数调用，避免 global 未定义错误
+								const g = (typeof globalThis !== 'undefined') ? globalThis : (typeof window !== 'undefined' ? window : (typeof global !== 'undefined' ? global : {}))
+								if (g && typeof g.safeAppendDebug === 'function') {
+									g.safeAppendDebug('getBluetoothDevices', res.devices)
+								} else if (self && typeof self.safeAppendDebug === 'function') {
+									self.safeAppendDebug('getBluetoothDevices', res.devices)
+								} else {
+									console.log('轮询设备:', res.devices)
+								}
+								(res.devices || []).forEach(d => self.upsertDevice(d))
 							}
 						})
 					}, 1500)
 				},
 				fail: (err) => {
 					console.error('扫描失败:', err)
-					this.safeAppendDebug('scan:error', err)
+					self.safeAppendDebug('scan:error', err)
 					if (err && (err.code === 10016 || (err.errMsg && /Location services are turned off/i.test(err.errMsg)))) {
 						uni.showModal({
 							title: '需要开启定位',
 							content: '扫描蓝牙设备需要开启系统定位服务。是否前往设置打开定位？',
 							confirmText: '去设置',
-							success: (res) => { if (res.confirm) { this.openLocationSettings() } }
+							success: (res) => { if (res.confirm) { self.openLocationSettings() } }
 						})
 					} else {
 						uni.showToast({ title: '扫描失败', icon: 'none' })
 					}
-					this.isScanning = false
+					self.isScanning = false
 				}
 			})
 		},
@@ -746,11 +805,51 @@ export default {
 					deviceId: deviceId,
 					success: (res) => {
 						console.log('设备服务:', res.services)
-						// 查找慢阻肺数据服务（兼容128位UUID包含FFF0）
-						const service = res.services.find(s => this.uuidContains(s.uuid, 'FFF0'))
-						if (service) {
-							this.getDeviceCharacteristics(deviceId, service.uuid)
+						console.log('服务总数:', res.services.length)
+						
+						// 详细打印每个服务的信息
+						res.services.forEach((service, index) => {
+							console.log(`服务${index}: UUID=${service.uuid}, isPrimary=${service.isPrimary}`)
+						})
+						
+						// 查找数据通信服务，优先级顺序：
+						// 1. 包含 FFF0 的服务（呼吸家常用）
+						// 2. 非标准服务（排除 1800, 1801 等通用服务）
+						// 3. 主服务（isPrimary=true）
+						let targetService = res.services.find(s => this.uuidContains(s.uuid, 'FFF0'))
+						
+						if (!targetService) {
+							// 查找非标准服务（排除通用的设备信息服务）
+							targetService = res.services.find(s => 
+								!s.uuid.includes('00001800') && 
+								!s.uuid.includes('00001801') && 
+								!s.uuid.includes('0000180A') &&
+								!s.uuid.includes('0000180F')
+							)
 						}
+						
+						if (!targetService) {
+							// 查找主服务
+							targetService = res.services.find(s => s.isPrimary)
+						}
+						
+						if (!targetService && res.services.length > 0) {
+							// 最后回退到第一个服务
+							targetService = res.services[0]
+						}
+						
+						if (targetService) {
+							console.log('选择的服务:', targetService.uuid)
+							this.connectedServiceId = targetService.uuid
+							this.getDeviceCharacteristics(deviceId, targetService.uuid)
+						} else {
+							console.error('未找到任何可用服务')
+							uni.showToast({ title: '设备服务不可用', icon: 'none' })
+						}
+					},
+					fail: (err) => {
+						console.error('获取设备服务失败:', err)
+						uni.showToast({ title: '获取服务失败', icon: 'none' })
 					}
 				})
 			}, 1000)
@@ -765,11 +864,72 @@ export default {
 				serviceId: serviceId,
 				success: (res) => {
 					console.log('设备特征值:', res.characteristics)
+					console.log('服务ID:', serviceId)
+					console.log('特征总数:', res.characteristics.length)
 					
-					// 启用数据通知（兼容128位UUID包含FFF1）
-					const characteristic = res.characteristics.find(c => this.uuidContains(c.uuid, 'FFF1'))
-					if (characteristic && characteristic.properties && (characteristic.properties.notify || characteristic.properties.indicate)) {
-						this.enableNotification(deviceId, serviceId, characteristic.uuid)
+					// 详细打印每个特征值的属性
+					res.characteristics.forEach((char, index) => {
+						console.log(`特征${index}: UUID=${char.uuid}, properties=`, char.properties)
+					})
+					
+					// 查找通知特征，优先级顺序：
+					// 1. 包含 FFF1 的特征（呼吸家数据通知特征）
+					// 2. 任何支持 notify 或 indicate 的特征
+					let notifyChar = res.characteristics.find(c => this.uuidContains(c.uuid, 'FFF1'))
+					if (!notifyChar) {
+						notifyChar = res.characteristics.find(c => c.properties && (c.properties.notify || c.properties.indicate))
+					}
+					
+					if (notifyChar && notifyChar.properties && (notifyChar.properties.notify || notifyChar.properties.indicate)) {
+						this.notifyCharacteristicId = notifyChar.uuid
+						console.log('选择通知特征:', notifyChar.uuid)
+						this.enableNotification(deviceId, serviceId, notifyChar.uuid)
+					} else {
+						console.warn('当前服务未找到可通知特征，尝试其他服务')
+						// 如果当前服务没有通知特征，尝试获取其他服务
+						this.tryOtherServices(deviceId)
+					}
+					
+					// 查找写入特征，优先级顺序：
+					// 1. 包含 FFF2 的特征（呼吸家写入特征）
+					// 2. 任何支持 write 或 writeNoResponse 的特征
+					let writeChar = res.characteristics.find(c => this.uuidContains(c.uuid, 'FFF2'))
+					if (!writeChar) {
+						writeChar = res.characteristics.find(c => c.properties && (c.properties.write || c.properties.writeNoResponse))
+					}
+					
+					if (writeChar) {
+						this.writeCharacteristicId = writeChar.uuid
+						console.log('选择写入特征:', writeChar.uuid)
+					} else {
+						console.warn('未找到可写入特征')
+					}
+				},
+				fail: (err) => {
+					console.error('获取特征值失败:', err)
+					// 如果获取特征失败，尝试其他服务
+					this.tryOtherServices(deviceId)
+				}
+			})
+		},
+		
+		/**
+		 * 尝试其他服务（当前服务无可用特征时）
+		 */
+		tryOtherServices(deviceId) {
+			console.log('尝试获取其他服务的特征')
+			uni.getBLEDeviceServices({
+				deviceId: deviceId,
+				success: (res) => {
+					// 找到除当前服务外的其他服务
+					const otherServices = res.services.filter(s => s.uuid !== this.connectedServiceId)
+					if (otherServices.length > 0) {
+						console.log('尝试服务:', otherServices[0].uuid)
+						this.connectedServiceId = otherServices[0].uuid
+						this.getDeviceCharacteristics(deviceId, otherServices[0].uuid)
+					} else {
+						console.error('所有服务都已尝试，未找到可用的通知特征')
+						uni.showToast({ title: '设备不支持数据通信', icon: 'none' })
 					}
 				}
 			})
@@ -779,6 +939,8 @@ export default {
 		 * 启用特征值通知
 		 */
 		enableNotification(deviceId, serviceId, characteristicId) {
+			console.log(`尝试启用通知: deviceId=${deviceId}, serviceId=${serviceId}, characteristicId=${characteristicId}`)
+			
 			uni.notifyBLECharacteristicValueChange({
 				deviceId: deviceId,
 				serviceId: serviceId,
@@ -789,6 +951,13 @@ export default {
 					uni.showToast({
 						title: '设备连接成功',
 						icon: 'success'
+					})
+				},
+				fail: (err) => {
+					console.error('启用通知失败:', err)
+					uni.showToast({
+						title: '启用通知失败',
+						icon: 'none'
 					})
 				}
 			})
@@ -827,6 +996,30 @@ export default {
 		},
 		
 		/**
+		 * 兼容的 ArrayBuffer 转字符串方法
+		 */
+		arrayBufferToString(buffer) {
+			try {
+				// 优先使用 TextDecoder（现代浏览器和 App）
+				if (typeof TextDecoder !== 'undefined') {
+					const decoder = new TextDecoder('utf-8')
+					return decoder.decode(buffer)
+				}
+				
+				// 回退方案：手动转换（兼容旧版本）
+				const uint8Array = new Uint8Array(buffer)
+				let str = ''
+				for (let i = 0; i < uint8Array.length; i++) {
+					str += String.fromCharCode(uint8Array[i])
+				}
+				return str
+			} catch (e) {
+				console.warn('字符串转换失败，使用十六进制表示:', e)
+				return this.toHex(buffer, 256)
+			}
+		},
+		
+		/**
 		 * 解析蓝牙数据 - 支持呼吸家协议
 		 */
 		parseBluetoothData(buffer) {
@@ -834,15 +1027,20 @@ export default {
 				// 记录原始数据包（限长十六进制）
 				this.safeAppendDebug('data:raw', { len: buffer ? buffer.byteLength : 0, hex: this.toHex(buffer, 64) })
 				
-				// 将ArrayBuffer转换为字符串
-				const decoder = new TextDecoder('utf-8')
-				const dataString = decoder.decode(buffer)
+				// 将ArrayBuffer转换为字符串（兼容方式）
+				const dataString = this.arrayBufferToString(buffer)
 				
 				this.safeAppendDebug('data:string', { raw: dataString })
 				console.log(`[数据解析] 接收到数据: ${dataString}`)
 				
-				// 检查是否为呼吸家协议数据
-				if (dataString.includes('db_sk_report_info_b1')) {
+				// 根据协议类型进行解析
+				if (dataString.includes('db_ax_fvc')) {
+					console.log('[数据解析] 检测到呼吸家FVC测量结果协议')
+					this.parseHuxijiaFVCData(dataString)
+				} else if (dataString.includes('db_ax_date')) {
+					console.log('[数据解析] 检测到呼吸家实时数据协议')
+					this.parseHuxijiaRealtimeData(dataString)
+				} else if (dataString.includes('db_sk_report_info_b1')) {
 					console.log('[数据解析] 检测到呼吸家协议数据')
 					this.parseHuxijiaProtocol(dataString)
 				} else if (dataString.includes('db_sk_b1_ip')) {
@@ -857,6 +1055,160 @@ export default {
 			} catch (error) {
 				console.error('数据解析失败:', error)
 				this.safeAppendDebug('error:parse', { error: error.message })
+			}
+		},
+		
+		/**
+		 * 解析呼吸家FVC测量结果协议 - db_ax_fvc
+		 */
+		parseHuxijiaFVCData(dataString) {
+			try {
+				// 移除开头的#和结尾的\r\n
+				const cleanData = dataString.replace(/^#/, '').replace(/\r\n$/, '')
+				const fields = cleanData.split(',')
+				
+				console.log('[FVC数据] 字段数量:', fields.length, '字段:', fields)
+				this.safeAppendDebug('fvc:fields', { count: fields.length, fields: fields.slice(0, 15) })
+				
+				// 验证协议格式：db_ax_fvc,数据长度,PEF值,FEV1,FVC,MEF75,MEF50,MEF25,MMEF,其他参数...
+				if (fields.length >= 15 && fields[0] === 'db_ax_fvc') {
+					const protocolData = {
+						command: fields[0],           // db_ax_fvc
+						dataLength: parseInt(fields[1]) || 0,  // 数据长度
+						pef: parseInt(fields[2]) || 0,         // PEF值 L/min
+						fev1: parseFloat(fields[3]) || 0,      // FEV1值 L
+						fvc: parseFloat(fields[4]) || 0,       // FVC值 L
+						mef75: parseFloat(fields[5]) || 0,     // MEF75值 L/s
+						mef50: parseFloat(fields[6]) || 0,     // MEF50值 L/s
+						mef25: parseFloat(fields[7]) || 0,     // MEF25值 L/s
+						mmef: parseFloat(fields[8]) || 0,      // MMEF值 L/s
+						// 其他参数
+						param9: parseFloat(fields[9]) || 0,
+						param10: parseFloat(fields[10]) || 0,
+						param11: parseFloat(fields[11]) || 0,
+						param12: parseFloat(fields[12]) || 0,
+						param13: parseInt(fields[13]) || 0,
+						param14: parseInt(fields[14]) || 0,
+						// 剩余参数
+						additionalParams: fields.slice(15),
+						crc: fields[fields.length - 1] || '0'  // 最后一个字段为CRC
+					}
+					
+					// 转换为标准数据格式
+					const data = {
+						timestamp: Date.now(),
+						type: 'huxijia_fvc', // 标记数据类型
+						// 设备信息
+						deviceInfo: {
+							command: protocolData.command,
+							dataLength: protocolData.dataLength,
+							crc: protocolData.crc
+						},
+						// 肺功能指标（主要指标）
+						lungFunction: {
+							pef: protocolData.pef,           // 峰流速值 L/min
+							fev1: protocolData.fev1,         // 用力呼气第一秒流量 L
+							fvc: protocolData.fvc,           // 用力呼气流量 L
+							mef75: protocolData.mef75,       // 75%肺活量时的呼气流速 L/s
+							mef50: protocolData.mef50,       // 50%肺活量时的呼气流速 L/s
+							mef25: protocolData.mef25,       // 25%肺活量时的呼气流速 L/s
+							mmef: protocolData.mmef          // 平均呼气流速 L/s
+						},
+						// 计算衍生指标
+						derived: {
+							fev1_fvc_ratio: protocolData.fvc > 0 ? (protocolData.fev1 / protocolData.fvc * 100).toFixed(1) : 0, // FEV1/FVC比值%
+							breathRate: this.estimateBreathRate(protocolData.pef), // 基于PEF估算呼吸频率
+						},
+						// 原始协议数据
+						rawProtocol: protocolData
+					}
+					
+					console.log('[FVC数据] 解析完成:', data)
+					this.safeAppendDebug('data:fvc', data)
+					this.latestData = data
+					
+					// 同步数据到全局状态
+					this.syncToGlobalData()
+					console.log('[FVC数据] 数据已同步到全局状态')
+					
+				} else {
+					console.warn('FVC数据协议格式不正确:', fields)
+				}
+				
+			} catch (error) {
+				console.error('FVC数据解析失败:', error)
+				this.safeAppendDebug('error:fvc', { error: error.message })
+			}
+		},
+		
+		/**
+		 * 解析呼吸家实时数据协议 - db_ax_date
+		 */
+		parseHuxijiaRealtimeData(dataString) {
+			try {
+				// 移除开头的#和结尾的\r\n
+				const cleanData = dataString.replace(/^#/, '').replace(/\r\n$/, '')
+				const fields = cleanData.split(',')
+				
+				console.log('[实时数据] 字段数量:', fields.length, '字段:', fields)
+				this.safeAppendDebug('realtime:fields', { count: fields.length, fields: fields.slice(0, 10) })
+				
+				// 验证协议格式：db_ax_date,6,1,数据长度,数据内容,CRC
+				if (fields.length >= 5 && fields[0] === 'db_ax_date') {
+					const protocolData = {
+						command: fields[0],           // db_ax_date
+						version: fields[1],           // 6
+						type: fields[2],              // 1
+						dataLength: parseInt(fields[3]) || 0,  // 数据长度
+						rawData: fields[4] || '',     // 原始数据（冒号分隔的数值）
+						crc: fields[5] || '0'         // CRC校验码
+					}
+					
+					// 解析数据内容（冒号分隔的数值）
+					const dataValues = protocolData.rawData.split(':').map(v => {
+						const num = parseInt(v)
+						return isNaN(num) ? 0 : num
+					})
+					
+					// 转换为标准数据格式
+					const data = {
+						timestamp: Date.now(),
+						type: 'huxijia_realtime', // 标记数据类型
+						// 设备信息
+						deviceInfo: {
+							command: protocolData.command,
+							version: protocolData.version,
+							dataLength: protocolData.dataLength,
+							crc: protocolData.crc
+						},
+						// 实时数据（根据呼吸家协议，这些可能是流量曲线数据点）
+						realtimeData: {
+							values: dataValues,
+							count: dataValues.length,
+							// 简单统计
+							max: Math.max(...dataValues),
+							min: Math.min(...dataValues),
+							avg: dataValues.length > 0 ? Math.round(dataValues.reduce((a, b) => a + b, 0) / dataValues.length) : 0
+						},
+						// 原始协议数据
+						rawProtocol: protocolData
+					}
+					
+					console.log('[实时数据] 解析完成:', data)
+					this.safeAppendDebug('data:realtime', data)
+					this.latestData = data
+					
+					// 同步数据到全局状态
+					this.syncToGlobalData()
+					console.log('[实时数据] 数据已同步到全局状态')
+					
+				} else {
+					console.warn('实时数据协议格式不正确:', fields)
+				}
+				
+			} catch (error) {
+				console.error('实时数据解析失败:', error)
+				this.safeAppendDebug('error:realtime', { error: error.message })
 			}
 		},
 		
@@ -1012,23 +1364,25 @@ export default {
 				
 				this.safeAppendDebug('handshake:response', { response })
 				
-				// 发送回复（如果已连接）
-				if (this.connectedDeviceId && this.connectedDevice?.writeCharacteristicId) {
+				// 发送回复（如果已连接且存在写入特征）
+				if (this.connectedDeviceId && this.connectedServiceId && this.writeCharacteristicId) {
 					const buffer = new TextEncoder().encode(response)
 					uni.writeBLECharacteristicValue({
 						deviceId: this.connectedDeviceId,
-						serviceId: this.connectedDevice.serviceId,
-						characteristicId: this.connectedDevice.writeCharacteristicId,
+						serviceId: this.connectedServiceId,
+						characteristicId: this.writeCharacteristicId,
 						value: buffer,
 						success: () => {
 							this.safeAppendDebug('handshake:sent', { success: true })
 						},
 						fail: (error) => {
+							console.error('握手回复写入失败:', error)
 							this.safeAppendDebug('handshake:error', { error })
 						}
 					})
+				} else {
+					console.warn('握手回复失败：未记录写入特征或服务ID')
 				}
-				
 			} catch (error) {
 				console.error('握手回复失败:', error)
 			}
