@@ -1,11 +1,21 @@
 <script>
 	export default {
+		globalData: {
+			isConnected: false,
+			connectedDevice: '',
+			connectedDeviceId: '',
+			latestData: null,
+			debugLogs: []
+		},
+		
 		onLaunch: function() {
 			console.log('App Launch')
 		},
+		
 		onShow: function() {
 			console.log('App Show')
 		},
+		
 		onHide: function() {
 			console.log('App Hide')
 		}

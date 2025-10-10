@@ -1,0 +1,1550 @@
+<template>
+	<view class="container">
+		<!-- 标题区域 -->
+		<view class="header">
+			<image class="logo" src="/static/logo.png"></image>
+			<text class="title">慢阻肺蓝牙监测</text>
+			<text class="subtitle">COPD Bluetooth Monitor</text>
+		</view>
+		
+		<!-- 蓝牙状态区域 -->
+		<view class="bluetooth-status">
+			<view class="status-card" :class="{'connected': isConnected, 'disconnected': !isConnected}">
+				<view class="status-icon">
+					<text class="iconfont" :class="isConnected ? 'icon-bluetooth-connected' : 'icon-bluetooth-off'"></text>
+				</view>
+				<view class="status-info">
+					<text class="status-title">{{ isConnected ? '已连接' : '未连接' }}</text>
+					<text class="status-device">{{ connectedDevice || '无设备' }}</text>
+				</view>
+			</view>
+		</view>
+		
+		<!-- 操作按钮区域 -->
+		<view class="action-buttons">
+			<view class="button-row">
+				<button class="btn btn-primary" @click="scanDevices" :disabled="isScanning || !isBluetoothSupported">
+					{{ isScanning ? '扫描中...' : '扫描设备' }}
+				</button>
+				<button class="btn btn-danger" @click="disconnectDevice" v-if="isConnected" :disabled="!isConnected">
+					断开连接
+				</button>
+			</view>
+			<view class="button-row">
+				<button class="btn btn-info" @click="goToBluetoothData">
+					查看蓝牙数据
+				</button>
+			</view>
+			<view class="env-warning" v-if="!isBluetoothSupported">
+				<text>当前为网页预览，蓝牙扫描需在App端运行（Android/iOS）。</text>
+			</view>
+		</view>
+		
+		<!-- 设备列表 -->
+		<view class="device-list" v-if="sortedDevices.length > 0">
+			<view class="list-header">
+				<text class="list-title">发现设备 ({{ sortedDevices.length }})</text>
+			</view>
+			
+			<scroll-view class="device-scroll enhanced" scroll-y>
+				<view class="device-item" 
+					  v-for="(device, index) in sortedDevices" 
+					  :key="index"
+					  @click="connectDevice(device)">
+						<view class="device-info">
+							<text class="device-name">{{ device.name || '未知设备' }}</text>
+							<view class="tags">
+								<text class="badge badge-copd" v-if="matchesDeviceName(device.name)">🏥 呼吸家</text>
+								<text class="badge badge-connectable" v-if="device.advertisData || device.RSSI || device.deviceId">可连接</text>
+							</view>
+							<text class="device-id">{{ device.deviceId }}</text>
+						</view>
+						<view class="device-signal">
+							<text class="signal-text">{{ device.RSSI }} dBm</text>
+							<view class="signal-bars">
+								<view class="bar" :class="{'active': getSignalLevel(device.RSSI) >= 1}"></view>
+								<view class="bar" :class="{'active': getSignalLevel(device.RSSI) >= 2}"></view>
+								<view class="bar" :class="{'active': getSignalLevel(device.RSSI) >= 3}"></view>
+								<view class="bar" :class="{'active': getSignalLevel(device.RSSI) >= 4}"></view>
+							</view>
+						</view>
+						<view class="connect-status" v-if="device.deviceId === connectedDeviceId">
+							<text class="connected-text">已连接</text>
+						</view>
+					</view>
+			</scroll-view>
+		</view>
+		
+		<!-- 数据展示区域 -->
+		<view class="data-display" v-if="latestData">
+			<!-- 最新数据卡片 -->
+			<view class="data-card">
+				<view class="card-header">
+					<text class="card-title">最新数据</text>
+					<view class="status-indicator" :class="{ fresh: isDataFresh }">
+						<text class="status-text">{{ dataStatusText }}</text>
+					</view>
+				</view>
+				
+				<!-- 呼吸家协议数据展示 -->
+				<view v-if="latestData.lungFunction" class="protocol-data">
+					<!-- 患者信息 -->
+					<view class="patient-info" v-if="latestData.patientInfo">
+						<text class="section-title">患者信息</text>
+						<view class="info-grid">
+							<view class="info-item">
+								<text class="info-label">性别</text>
+								<text class="info-value">{{ latestData.patientInfo.gender }}</text>
+							</view>
+							<view class="info-item">
+								<text class="info-label">年龄</text>
+								<text class="info-value">{{ latestData.patientInfo.age }}岁</text>
+							</view>
+							<view class="info-item">
+								<text class="info-label">身高</text>
+								<text class="info-value">{{ latestData.patientInfo.height }}cm</text>
+							</view>
+							<view class="info-item">
+								<text class="info-label">体重</text>
+								<text class="info-value">{{ latestData.patientInfo.weight }}kg</text>
+							</view>
+						</view>
+					</view>
+					
+					<!-- 主要肺功能指标 -->
+					<view class="lung-function">
+						<text class="section-title">肺功能指标</text>
+						<view class="data-grid">
+							<view class="data-item primary">
+								<text class="data-label">峰流速值 (PEF)</text>
+								<text class="data-value">{{ latestData.lungFunction.pef }}</text>
+								<text class="data-unit">L/min</text>
+							</view>
+							
+							<view class="data-item primary">
+								<text class="data-label">用力呼气第一秒流量 (FEV1)</text>
+								<text class="data-value">{{ latestData.lungFunction.fev1 }}</text>
+								<text class="data-unit">L</text>
+							</view>
+							
+							<view class="data-item primary">
+								<text class="data-label">用力呼气流量 (FVC)</text>
+								<text class="data-value">{{ latestData.lungFunction.fvc }}</text>
+								<text class="data-unit">L</text>
+							</view>
+							
+							<view class="data-item" v-if="latestData.derived?.fev1_fvc_ratio">
+								<text class="data-label">FEV1/FVC比值</text>
+								<text class="data-value">{{ latestData.derived.fev1_fvc_ratio }}</text>
+								<text class="data-unit">%</text>
+							</view>
+						</view>
+					</view>
+					
+					<!-- 详细呼气流速指标 -->
+					<view class="detailed-metrics">
+						<text class="section-title">详细指标</text>
+						<view class="data-grid">
+							<view class="data-item">
+								<text class="data-label">75%肺活量呼气流速 (MEF75)</text>
+								<text class="data-value">{{ latestData.lungFunction.mef75 }}</text>
+								<text class="data-unit">L/s</text>
+							</view>
+							
+							<view class="data-item">
+								<text class="data-label">50%肺活量呼气流速 (MEF50)</text>
+								<text class="data-value">{{ latestData.lungFunction.mef50 }}</text>
+								<text class="data-unit">L/s</text>
+							</view>
+							
+							<view class="data-item">
+								<text class="data-label">25%肺活量呼气流速 (MEF25)</text>
+								<text class="data-value">{{ latestData.lungFunction.mef25 }}</text>
+								<text class="data-unit">L/s</text>
+							</view>
+							
+							<view class="data-item">
+								<text class="data-label">平均呼气流速 (MMEF)</text>
+								<text class="data-value">{{ latestData.lungFunction.mmef }}</text>
+								<text class="data-unit">L/s</text>
+							</view>
+							
+							<view class="data-item" v-if="latestData.derived?.breathRate">
+								<text class="data-label">估算呼吸频率</text>
+								<text class="data-value">{{ latestData.derived.breathRate }}</text>
+								<text class="data-unit">次/分</text>
+							</view>
+						</view>
+					</view>
+					
+					<!-- 设备信息 -->
+					<view class="device-info" v-if="latestData.deviceInfo">
+						<text class="section-title">设备信息</text>
+						<view class="info-grid">
+							<view class="info-item">
+								<text class="info-label">设备IMEI</text>
+								<text class="info-value">{{ latestData.deviceInfo.imei }}</text>
+							</view>
+							<view class="info-item">
+								<text class="info-label">协议版本</text>
+								<text class="info-value">{{ latestData.deviceInfo.protocolVersion }}</text>
+							</view>
+							<view class="info-item" v-if="latestData.deviceInfo.dataTime">
+								<text class="info-label">数据时间</text>
+								<text class="info-value">{{ latestData.deviceInfo.dataTime }}</text>
+							</view>
+							<view class="info-item" v-if="latestData.deviceInfo.totalDataCount">
+								<text class="info-label">数据总量</text>
+								<text class="info-value">{{ latestData.deviceInfo.totalDataCount }}条</text>
+							</view>
+						</view>
+					</view>
+				</view>
+				
+				<!-- 二进制格式数据展示（兼容模式） -->
+				<view v-else class="binary-data">
+					<view class="data-grid">
+						<view class="data-item">
+							<text class="data-label">呼吸频率</text>
+							<text class="data-value">{{ latestData.breathRate || 0 }}</text>
+							<text class="data-unit">次/分</text>
+						</view>
+						
+						<view class="data-item">
+							<text class="data-label">血氧饱和度</text>
+							<text class="data-value">{{ latestData.oxygenSat || 0 }}</text>
+							<text class="data-unit">%</text>
+						</view>
+						
+						<view class="data-item">
+							<text class="data-label">心率</text>
+							<text class="data-value">{{ latestData.heartRate || 0 }}</text>
+							<text class="data-unit">次/分</text>
+						</view>
+						
+						<view class="data-item">
+							<text class="data-label">体温</text>
+							<text class="data-value">{{ latestData.temperature || 0 }}</text>
+							<text class="data-unit">°C</text>
+						</view>
+					</view>
+				</view>
+			</view>
+		</view>
+
+
+	</view>
+</template>
+
+<script>
+export default {
+	data() {
+		return {
+			isConnected: false,
+			isScanning: false,
+			connectedDevice: '',
+			connectedDeviceId: '',
+			devices: [],
+			latestData: null,
+			dataTimer: null,
+			// 新增：环境与调试
+			isBluetoothSupported: true,
+			scanPollTimer: null,
+			debugLogs: []
+		}
+	},
+	
+	onLoad() {
+		// 兜底：确保appendDebug始终为函数，防止上下文或覆盖导致不可用
+		if (typeof this.appendDebug !== 'function') {
+			this.appendDebug = (type, payload) => {
+				try {
+					const line = `${new Date().toLocaleTimeString()} ${type}: ${JSON.stringify(payload).slice(0, 300)}`
+					this.debugLogs.unshift(line)
+					if (this.debugLogs.length > 100) this.debugLogs.pop()
+				} catch (e) {}
+			}
+		}
+		// 兜底：确保safeAppendDebug存在，避免异步回调中出现未定义
+		if (typeof this.safeAppendDebug !== 'function') {
+			this.safeAppendDebug = (type, payload) => {
+				try {
+					if (typeof this.appendDebug === 'function') {
+						this.appendDebug(type, payload)
+					} else {
+						const line = `${new Date().toLocaleTimeString()} ${type}: ${JSON.stringify(payload).slice(0, 300)}`
+						this.debugLogs.unshift(line)
+						if (this.debugLogs.length > 100) this.debugLogs.pop()
+					}
+				} catch (e) {}
+			}
+		}
+		this.initBluetooth()
+	},
+	
+	onUnload() {
+		this.stopDataTimer()
+		if (this.scanPollTimer) { clearInterval(this.scanPollTimer); this.scanPollTimer = null }
+		if (this.isConnected) {
+			this.disconnectDevice()
+		}
+	},
+	
+	computed: {
+		// 呼吸家设备优先排序，其次按信号强度与最近出现时间
+		sortedDevices() {
+				return (this.devices || []).slice().sort((a, b) => {
+					const aIs = this.matchesDeviceName(a.name)
+					const bIs = this.matchesDeviceName(b.name)
+					if (aIs !== bIs) return bIs - aIs
+					// 避免变量提升/TDZ问题，直接计算差值排序
+					const rssiDiff = (typeof b.RSSI === 'number' ? b.RSSI : -100) - (typeof a.RSSI === 'number' ? a.RSSI : -100)
+					if (rssiDiff !== 0) return rssiDiff
+					const at = a.lastSeen || 0
+					const bt = b.lastSeen || 0
+					return bt - at
+				})
+			},
+		isDataFresh() {
+			if (!this.latestData) return false
+			return Date.now() - this.latestData.timestamp < 15000
+		},
+		dataStatusText() {
+			return this.isDataFresh ? '数据已更新' : '数据较旧'
+		}
+	},
+	
+	methods: {
+		/**
+		 * 初始化蓝牙适配器
+		 */
+		initBluetooth() {
+			// H5预览下不支持蓝牙扫描，提示用户使用App端运行
+			if (typeof plus === 'undefined') {
+				this.isBluetoothSupported = false
+				uni.showToast({ title: '请在App端进行蓝牙扫描', icon: 'none' })
+				return
+			}
+			uni.openBluetoothAdapter({
+				success: (res) => {
+					console.log('蓝牙适配器初始化成功')
+					this.isBluetoothSupported = true
+					this.startBluetoothListeners()
+				},
+				fail: (err) => {
+					console.error('蓝牙适配器初始化失败:', err)
+					this.isBluetoothSupported = false
+					uni.showToast({
+						title: '蓝牙初始化失败',
+						icon: 'none'
+					})
+				}
+			})
+		},
+		
+		/**
+		 * 设置蓝牙监听器
+		 */
+		startBluetoothListeners() {
+			const self = this
+			// 监听蓝牙适配器状态变化
+			uni.onBluetoothAdapterStateChange((res) => {
+				if (!res.available) {
+					uni.showToast({
+						title: '蓝牙不可用',
+						icon: 'none'
+					})
+					self.isConnected = false
+				}
+			})
+			
+			// 监听蓝牙连接状态变化
+			uni.onBLEConnectionStateChange((res) => {
+				if (!res.connected) {
+					self.isConnected = false
+					self.connectedDevice = ''
+					self.connectedDeviceId = ''
+					self.stopDataTimer()
+					uni.showToast({
+						title: '设备已断开',
+						icon: 'none'
+					})
+					// 同步断开状态到全局
+					self.syncToGlobalData()
+				}
+			})
+			
+			// 监听特征值变化
+			uni.onBLECharacteristicValueChange((res) => {
+				if (self && typeof self.safeAppendDebug === 'function') {
+					self.safeAppendDebug('notify', { serviceId: res.serviceId, characteristicId: res.characteristicId, len: res.value ? res.value.byteLength : 0, hex: self.toHex(res.value, 64) })
+				} else {
+					console.log(`${new Date().toLocaleTimeString()} notify:`, { serviceId: res.serviceId, characteristicId: res.characteristicId, len: res.value ? res.value.byteLength : 0 })
+				}
+				if (self && typeof self.parseBluetoothData === 'function') {
+					self.parseBluetoothData(res.value)
+				}
+			})
+		},
+		
+		/**
+		 * 设备upsert：解析名称并合并到列表
+		 */
+		upsertDevice(raw) {
+			const nameFromAdv = this.decodeAdvertisData(raw.advertisData)
+			const displayName = raw.name || raw.localName || nameFromAdv || '未知设备'
+			const isCOPD = this.matchesDeviceName(displayName)
+			const device = { ...raw, name: displayName, isCOPD, lastSeen: Date.now() }
+			const idx = this.devices.findIndex(d => d.deviceId === device.deviceId)
+			if (idx === -1) { this.devices.push(device) } else { this.devices.splice(idx, 1, device) }
+		},
+
+		appendDebug(type, payload) {
+			try {
+				const line = `${new Date().toLocaleTimeString()} ${type}: ${JSON.stringify(payload).slice(0, 300)}`
+				this.debugLogs.unshift(line)
+				if (this.debugLogs.length > 100) this.debugLogs.pop()
+			} catch(e) {}
+		},
+
+		/**
+		 * 同步数据到全局状态
+		 */
+		syncToGlobalData() {
+			try {
+				const app = getApp()
+				if (app && app.globalData) {
+					app.globalData.isConnected = this.isConnected
+					app.globalData.connectedDevice = this.connectedDevice
+					app.globalData.connectedDeviceId = this.connectedDeviceId
+					app.globalData.latestData = this.latestData
+					app.globalData.debugLogs = this.debugLogs
+					app.globalData.deviceInfo = {
+						name: this.connectedDevice,
+						id: this.connectedDeviceId,
+						lastUpdate: Date.now()
+					}
+					
+					// 添加控制台日志便于调试
+					console.log(`${new Date().toLocaleTimeString()} 数据同步到全局:`, {
+						isConnected: this.isConnected,
+						device: this.connectedDevice,
+						hasData: !!this.latestData,
+						dataType: this.latestData?.type || 'none'
+					})
+				}
+			} catch (e) {
+				console.error('同步全局数据失败:', e)
+			}
+		},
+
+		/**
+		 * 安全追加调试日志：在任意上下文中可靠写入日志
+		 * 参数: type - 事件类型; payload - 序列化内容
+		 */
+		safeAppendDebug(type, payload) {
+			try {
+				// 优先使用 appendDebug 方法
+				if (this && typeof this.appendDebug === 'function') {
+					this.appendDebug(type, payload)
+					return
+				}
+				
+				// 回退到直接操作 debugLogs
+				const line = `${new Date().toLocaleTimeString()} ${type}: ${JSON.stringify(payload).slice(0, 300)}`
+				if (this && this.debugLogs && Array.isArray(this.debugLogs)) {
+					this.debugLogs.unshift(line)
+					if (this.debugLogs.length > 100) this.debugLogs.pop()
+				} else {
+					// 最终回退到控制台输出
+					console.log(`[DEBUG] ${line}`)
+				}
+			} catch (e) {
+				// 异常情况下直接输出到控制台
+				console.log(`[DEBUG] ${new Date().toLocaleTimeString()} ${type}:`, payload)
+			}
+		},
+
+		/**
+		 * ArrayBuffer转十六进制字符串（限长）
+		 * 参数: buffer - 原始数据; maxLen - 最大字节数
+		 */
+		toHex(buffer, maxLen = 256) {
+			try {
+				if (!buffer) return ''
+				const bytes = new Uint8Array(buffer)
+				const len = Math.min(bytes.length, maxLen)
+				let hex = ''
+				for (let i = 0; i < len; i++) {
+					const h = bytes[i].toString(16).padStart(2, '0')
+					hex += h + (i < len - 1 ? ' ' : '')
+				}
+				if (bytes.length > maxLen) hex += ` …(+${bytes.length - maxLen}B)`
+				return hex
+			} catch (e) { return '' }
+		},
+		
+		/**
+		 * 检查定位服务
+		 */
+		checkLocationEnabled() {
+			return new Promise((resolve) => {
+				uni.getLocation({
+					type: 'wgs84',
+					success: () => resolve(true),
+					fail: (err) => {
+						console.warn('定位不可用或未开启:', err)
+						resolve(false)
+					}
+				})
+			})
+		},
+		
+		/**
+		 * 请求必要权限（Android 12+ 蓝牙与定位）
+		 */
+		async requestPermissions() {
+			const sys = uni.getSystemInfoSync()
+			const isAndroid = sys.platform === 'android'
+			if (typeof plus !== 'undefined' && isAndroid) {
+				try {
+					const m = (sys.system || '').match(/Android\s+(\d+)/i)
+					const major = m ? parseInt(m[1], 10) : 0
+					const perms = ['android.permission.ACCESS_FINE_LOCATION']
+					if (major >= 12) {
+						perms.push('android.permission.BLUETOOTH_SCAN', 'android.permission.BLUETOOTH_CONNECT')
+					}
+					await new Promise((resolve) => {
+						plus.android.requestPermissions(
+							perms,
+							(e) => {
+							this.safeAppendDebug('perm:result', { granted: e.granted, denied: e.denied, askAgain: e.askAgain })
+							if (e.denied && e.denied.length) {
+								uni.showModal({ title: '权限不足', content: '蓝牙/定位权限未授予，扫描可能失败。请在系统设置中授予权限。', showCancel: false })
+							}
+							resolve(true)
+						},
+						(err) => {
+							this.safeAppendDebug('perm:error', err)
+							resolve(false)
+						}
+					)
+				})
+				} catch (e) {
+					this.safeAppendDebug('perm:exception', e)
+				}
+			} else {
+				try {
+					await new Promise((resolve) => {
+						uni.getLocation({ type: 'wgs84', success: () => resolve(true), fail: () => resolve(false) })
+					})
+				} catch (e) {}
+			}
+		},
+		
+		/**
+		 * 扫描蓝牙设备（加入定位检查与错误提示）
+		 */
+		async scanDevices() {
+			if (!this.isBluetoothSupported) {
+				uni.showModal({ title: '环境不支持', content: '当前为网页预览或不支持的平台，请在App端（Android/iOS）运行进行蓝牙扫描。', showCancel: false })
+				return
+			}
+			if (this.isScanning) return
+			const locationEnabled = await this.checkLocationEnabled()
+			if (!locationEnabled) {
+				uni.showModal({ title: '需要开启定位', content: '扫描蓝牙设备需要开启系统定位服务，请前往设置打开定位。', showCancel: false })
+				return
+			}
+			await this.requestPermissions()
+			this.isScanning = true
+			this.devices = []
+			this.safeAppendDebug('scan:start', {})
+		uni.startBluetoothDevicesDiscovery({
+			allowDuplicatesKey: false,
+			success: () => {
+				uni.showToast({ title: '开始扫描设备', icon: 'none' })
+				setTimeout(() => { this.stopScan() }, 10000)
+				// 设备发现监听
+				uni.onBluetoothDeviceFound((res) => {
+					const list = res.devices || (res.device ? [res.device] : [])
+					this.safeAppendDebug('onBluetoothDeviceFound', list)
+					list.forEach(raw => this.upsertDevice(raw))
+				})
+				// 轮询已发现设备列表（防止某些机型事件遗漏）
+				this.scanPollTimer = setInterval(() => {
+					uni.getBluetoothDevices({
+						success: (res) => {
+							this.safeAppendDebug('getBluetoothDevices', res.devices)
+							(res.devices || []).forEach(d => this.upsertDevice(d))
+						}
+					})
+				}, 1500)
+			},
+			fail: (err) => {
+				console.error('扫描失败:', err)
+				this.safeAppendDebug('scan:error', err)
+				if (err && (err.code === 10016 || (err.errMsg && /Location services are turned off/i.test(err.errMsg)))) {
+					uni.showModal({
+						title: '需要开启定位',
+						content: '扫描蓝牙设备需要开启系统定位服务。是否前往设置打开定位？',
+						confirmText: '去设置',
+						success: (res) => { if (res.confirm) { this.openLocationSettings() } }
+					})
+				} else {
+					uni.showToast({ title: '扫描失败', icon: 'none' })
+				}
+				this.isScanning = false
+			}
+		})
+		},
+		
+		/**
+		 * 打开系统定位设置（App-Plus Android）
+		 */
+		openLocationSettings() {
+			try {
+				if (typeof plus !== 'undefined' && uni.getSystemInfoSync().platform === 'android') {
+					const Intent = plus.android.importClass('android.content.Intent')
+					const Settings = plus.android.importClass('android.provider.Settings')
+					const main = plus.android.runtimeMainActivity()
+					const intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+					main.startActivity(intent)
+				} else {
+					// 其他平台给出说明
+					uni.showToast({ title: '请在系统设置中开启定位', icon: 'none' })
+				}
+			} catch (e) {
+				uni.showToast({ title: '无法打开设置，请手动开启定位', icon: 'none' })
+			}
+		},
+		
+
+		
+		/**
+		 * 停止扫描
+		 */
+		stopScan() {
+			uni.stopBluetoothDevicesDiscovery({
+				success: () => {
+					this.isScanning = false
+					if (this.scanPollTimer) { clearInterval(this.scanPollTimer); this.scanPollTimer = null }
+					uni.showToast({ title: '扫描完成', icon: 'none' })
+					if (!this.devices || this.devices.length === 0) {
+						uni.showModal({
+							title: '未发现设备',
+							content: '请确认设备已开机并靠近手机。若为呼吸家设备，请按照手册开启蓝牙与定位后再试。',
+							showCancel: false
+						})
+					}
+				}
+			})
+		},
+		
+		/**
+		 * 连接蓝牙设备
+		 */
+		connectDevice(device) {
+			if (this.isConnected) {
+				uni.showToast({
+					title: '请先断开当前设备',
+					icon: 'none'
+				})
+				return
+			}
+			
+			uni.showLoading({
+				title: '连接中...'
+			})
+			
+			uni.createBLEConnection({
+				deviceId: device.deviceId,
+				success: () => {
+					console.log('设备连接成功')
+					this.connectedDeviceId = device.deviceId
+					this.connectedDevice = device.name
+					this.isConnected = true
+					
+					// 获取设备服务
+					this.getDeviceServices(device.deviceId)
+					
+					// 同步连接状态到全局
+					this.syncToGlobalData()
+				},
+				fail: (err) => {
+					console.error('连接失败:', err)
+					uni.showToast({
+						title: '连接失败',
+						icon: 'none'
+					})
+				},
+				complete: () => {
+					uni.hideLoading()
+				}
+			})
+		},
+		
+		/**
+		 * 获取设备服务
+		 */
+		getDeviceServices(deviceId) {
+			setTimeout(() => {
+				uni.getBLEDeviceServices({
+					deviceId: deviceId,
+					success: (res) => {
+						console.log('设备服务:', res.services)
+						// 查找慢阻肺数据服务（兼容128位UUID包含FFF0）
+						const service = res.services.find(s => this.uuidContains(s.uuid, 'FFF0'))
+						if (service) {
+							this.getDeviceCharacteristics(deviceId, service.uuid)
+						}
+					}
+				})
+			}, 1000)
+		},
+		
+		/**
+		 * 获取设备特征值
+		 */
+		getDeviceCharacteristics(deviceId, serviceId) {
+			uni.getBLEDeviceCharacteristics({
+				deviceId: deviceId,
+				serviceId: serviceId,
+				success: (res) => {
+					console.log('设备特征值:', res.characteristics)
+					
+					// 启用数据通知（兼容128位UUID包含FFF1）
+					const characteristic = res.characteristics.find(c => this.uuidContains(c.uuid, 'FFF1'))
+					if (characteristic && characteristic.properties && (characteristic.properties.notify || characteristic.properties.indicate)) {
+						this.enableNotification(deviceId, serviceId, characteristic.uuid)
+					}
+				}
+			})
+		},
+		
+		/**
+		 * 启用特征值通知
+		 */
+		enableNotification(deviceId, serviceId, characteristicId) {
+			uni.notifyBLECharacteristicValueChange({
+				deviceId: deviceId,
+				serviceId: serviceId,
+				characteristicId: characteristicId,
+				state: true,
+				success: () => {
+					console.log('启用通知成功')
+					uni.showToast({
+						title: '设备连接成功',
+						icon: 'success'
+					})
+				}
+			})
+		},
+		
+		// 解析广播数据中的本地名称
+		decodeAdvertisData(arrayBuffer) {
+			try {
+				if (!arrayBuffer) return ''
+				const data = new Uint8Array(arrayBuffer)
+				let i = 0
+				while (i < data.length) {
+					const len = data[i]
+					if (!len) break
+					const type = data[i + 1]
+					if (type === 0x09 || type === 0x08) {
+						const nameBytes = data.slice(i + 2, i + 1 + len)
+						return new TextDecoder('utf-8').decode(nameBytes)
+					}
+					i += len + 1
+				}
+				return new TextDecoder('utf-8').decode(data)
+			} catch (e) { return '' }
+		},
+		// 名称匹配呼吸家设备（供后续使用）
+		matchesDeviceName(name) {
+			const patterns = [/COPD/i, /HXJ/i, /HUXI/i, /DB[_-]?SK/i, /\bB1\b/i, /Smart.?Peak.?Flow/i, /SPIRO/i]
+			return patterns.some(p => p.test(name || ''))
+		},
+		// UUID包含短UUID（兼容128位形式）
+		uuidContains(uuid, short) {
+			if (!uuid || !short) return false
+			const u = String(uuid).toLowerCase()
+			const s = String(short).toLowerCase()
+			return u.includes(s)
+		},
+		
+		/**
+		 * 解析蓝牙数据 - 支持呼吸家协议
+		 */
+		parseBluetoothData(buffer) {
+			try {
+				// 记录原始数据包（限长十六进制）
+				this.safeAppendDebug('data:raw', { len: buffer ? buffer.byteLength : 0, hex: this.toHex(buffer, 64) })
+				
+				// 将ArrayBuffer转换为字符串
+				const decoder = new TextDecoder('utf-8')
+				const dataString = decoder.decode(buffer)
+				
+				this.safeAppendDebug('data:string', { raw: dataString })
+				console.log(`[数据解析] 接收到数据: ${dataString}`)
+				
+				// 检查是否为呼吸家协议数据
+				if (dataString.includes('db_sk_report_info_b1')) {
+					console.log('[数据解析] 检测到呼吸家协议数据')
+					this.parseHuxijiaProtocol(dataString)
+				} else if (dataString.includes('db_sk_b1_ip')) {
+					console.log('[数据解析] 检测到呼吸家握手协议')
+					this.parseHuxijiaHandshake(dataString)
+				} else {
+					console.log('[数据解析] 尝试解析二进制数据')
+					// 尝试解析二进制格式（兼容其他设备）
+					this.parseBinaryData(buffer)
+				}
+				
+			} catch (error) {
+				console.error('数据解析失败:', error)
+				this.safeAppendDebug('error:parse', { error: error.message })
+			}
+		},
+		
+		/**
+		 * 解析呼吸家协议数据包 - db_sk_report_info_b1
+		 */
+		parseHuxijiaProtocol(dataString) {
+			try {
+				// 移除开头的#和结尾的\r\n或,da
+				const cleanData = dataString.replace(/^#/, '').replace(/(\r\n|,da)$/, '')
+				const fields = cleanData.split(',')
+				
+				this.safeAppendDebug('protocol:fields', { count: fields.length, fields: fields.slice(0, 10) })
+				
+				// 验证协议格式
+				if (fields.length < 20 || fields[0] !== 'db_sk_report_info_b1') {
+					console.warn('呼吸家协议格式不正确')
+					return
+				}
+				
+				// 解析字段（根据协议文档）
+				const protocolData = {
+					command: fields[0],           // db_sk_report_info_b1
+					terminalType: fields[1],      // 0b1
+					imei: fields[2],              // 设备IMEI
+					protocolVersion: fields[3],   // 协议版本
+					channelId: fields[4],         // 渠道号
+					messageLength: parseInt(fields[5]) || 0,
+					totalDataCount: parseInt(fields[6]) || 0,    // 存储数据总量
+					currentDataIndex: parseInt(fields[7]) || 0,  // 当前发送第n条数据
+					dataTime: fields[8],          // 数据存储时间
+					gender: parseInt(fields[9]) || 0,            // 性别 0男1女
+					age: parseInt(fields[10]) || 0,              // 年龄
+					height: parseInt(fields[11]) || 0,           // 身高cm
+					weight: parseInt(fields[12]) || 0,           // 体重kg
+					pef: parseInt(fields[13]) || 0,              // PEF值 L/min
+					fev1: parseFloat(fields[14]) || 0,           // FEV1值 L
+					fvc: parseFloat(fields[15]) || 0,            // FVC值 L
+					mef75: parseFloat(fields[16]) || 0,          // MEF75值 L/s
+					mef50: parseFloat(fields[17]) || 0,          // MEF50值 L/s
+					mef25: parseFloat(fields[18]) || 0,          // MEF25值 L/s
+					mmef: parseFloat(fields[19]) || 0,           // MMEF值 L/s
+					reserved: fields[20] || '0',                 // 预留字段
+					curveData: fields[21] || '',                 // 曲线数据
+					crc: fields[22] || '0'                       // CRC校验码
+				}
+				
+				// 转换为标准数据格式
+				const data = {
+					timestamp: Date.now(),
+					type: 'huxijia', // 标记数据类型
+					// 基本信息
+					deviceInfo: {
+						imei: protocolData.imei,
+						protocolVersion: protocolData.protocolVersion,
+						dataTime: protocolData.dataTime,
+						totalDataCount: protocolData.totalDataCount,
+						currentDataIndex: protocolData.currentDataIndex
+					},
+					// 患者信息
+					patientInfo: {
+						gender: protocolData.gender === 0 ? '男' : '女',
+						age: protocolData.age,
+						height: protocolData.height,
+						weight: protocolData.weight
+					},
+					// 肺功能指标（主要指标）
+					lungFunction: {
+						pef: protocolData.pef,           // 峰流速值 L/min
+						fev1: protocolData.fev1,         // 用力呼气第一秒流量 L
+						fvc: protocolData.fvc,           // 用力呼气流量 L
+						mef75: protocolData.mef75,       // 75%肺活量时的呼气流速 L/s
+						mef50: protocolData.mef50,       // 50%肺活量时的呼气流速 L/s
+						mef25: protocolData.mef25,       // 25%肺活量时的呼气流速 L/s
+						mmef: protocolData.mmef          // 平均呼气流速 L/s
+					},
+					// 计算衍生指标
+					derived: {
+						fev1_fvc_ratio: protocolData.fvc > 0 ? (protocolData.fev1 / protocolData.fvc * 100).toFixed(1) : 0, // FEV1/FVC比值%
+						breathRate: this.estimateBreathRate(protocolData.pef), // 基于PEF估算呼吸频率
+					},
+					// 原始协议数据
+					rawProtocol: protocolData
+				}
+				
+				console.log('[数据解析] 呼吸家协议解析完成:', data)
+				this.safeAppendDebug('data:parsed', data)
+				this.latestData = data
+				
+				// 同步数据到全局状态
+				this.syncToGlobalData()
+				console.log('[数据解析] 数据已同步到全局状态')
+				
+			} catch (error) {
+				console.error('呼吸家协议解析失败:', error)
+				this.safeAppendDebug('error:protocol', { error: error.message })
+			}
+		},
+		
+		/**
+		 * 解析呼吸家握手协议 - db_sk_b1_ip
+		 */
+		parseHuxijiaHandshake(dataString) {
+			try {
+				this.safeAppendDebug('handshake:received', { data: dataString })
+				
+				// 这是设备请求患者信息的握手包，需要回复
+				// 根据协议文档，需要回复患者信息
+				this.respondToHandshake(dataString)
+				
+			} catch (error) {
+				console.error('握手协议解析失败:', error)
+			}
+		},
+		
+		/**
+		 * 回复握手协议
+		 */
+		respondToHandshake(requestData) {
+			try {
+				// 解析请求数据
+				const cleanData = requestData.replace(/^#/, '').replace(/(\r\n|,da)$/, '')
+				const fields = cleanData.split(',')
+				
+				if (fields.length < 7 || fields[0] !== 'db_sk_b1_ip') {
+					console.warn('握手请求格式不正确')
+					return
+				}
+				
+				// 构建回复数据（使用默认患者信息）
+				const response = [
+					'#db_sk_b1_ip',
+					fields[1],  // 终端类型
+					fields[2],  // IMEI
+					fields[3],  // 协议版本
+					fields[4],  // 渠道号
+					'20',       // 消息长度
+					'1',        // 结果：1成功
+					'400',      // PEF预计值
+					'2.5',      // FEV1预计值
+					'3.0',      // FVC预计值
+					'0.01',     // PEF系数
+					'-0.01',    // FEV1系数
+					'0.01',     // FVC系数
+					'0',        // 性别：0男
+					'30',       // 年龄
+					'170',      // 身高
+					'65',       // 体重
+					'0',        // 设备更新标志
+					new Date().toISOString().replace('T', ' ').substring(0, 19), // 当前时间
+					'0'         // CRC校验码
+				].join(',') + '\r\n'
+				
+				this.safeAppendDebug('handshake:response', { response })
+				
+				// 发送回复（如果已连接）
+				if (this.connectedDeviceId && this.connectedDevice?.writeCharacteristicId) {
+					const buffer = new TextEncoder().encode(response)
+					uni.writeBLECharacteristicValue({
+						deviceId: this.connectedDeviceId,
+						serviceId: this.connectedDevice.serviceId,
+						characteristicId: this.connectedDevice.writeCharacteristicId,
+						value: buffer,
+						success: () => {
+							this.safeAppendDebug('handshake:sent', { success: true })
+						},
+						fail: (error) => {
+							this.safeAppendDebug('handshake:error', { error })
+						}
+					})
+				}
+				
+			} catch (error) {
+				console.error('握手回复失败:', error)
+			}
+		},
+		
+		/**
+		 * 基于PEF估算呼吸频率（简单算法）
+		 */
+		estimateBreathRate(pef) {
+			if (!pef || pef <= 0) return 0
+			// 简单的经验公式：正常成人呼吸频率12-20次/分钟
+			// PEF正常值约300-600 L/min，可以做简单映射
+			const normalizedPef = Math.max(100, Math.min(800, pef))
+			const breathRate = Math.round(12 + (normalizedPef - 300) / 50)
+			return Math.max(8, Math.min(30, breathRate)) // 限制在合理范围内
+		},
+		
+		/**
+		 * 解析二进制数据（兼容模式）
+		 */
+		parseBinaryData(buffer) {
+			try {
+				const dataView = new DataView(buffer)
+				
+				// 验证数据长度
+				if (buffer.byteLength < 16) {
+					console.warn('二进制数据长度不足')
+					return
+				}
+				
+				// 验证帧头帧尾
+				const header = dataView.getUint16(0)
+				const footer = dataView.getUint8(15)
+				
+				if (header !== 0x55AA || footer !== 0xBB) {
+					console.warn('二进制数据格式错误')
+					return
+				}
+				
+				// 解析数据
+				const data = {
+					timestamp: Date.now(),
+					type: 'binary', // 标记数据类型
+					// 基本生理指标
+					breathRate: dataView.getUint16(3),
+					oxygenSat: dataView.getUint16(5),
+					breathDepth: dataView.getUint16(7),
+					temperature: dataView.getUint16(9) / 10,
+					heartRate: dataView.getUint16(11),
+					// 标记为二进制格式
+					dataFormat: 'binary'
+				}
+				
+				console.log('[数据解析] 二进制数据解析完成:', data)
+				this.safeAppendDebug('data:binary', data)
+				this.latestData = data
+				
+				// 同步数据到全局状态
+				this.syncToGlobalData()
+				console.log('[数据解析] 二进制数据已同步到全局状态')
+				
+			} catch (error) {
+				console.error('二进制数据解析失败:', error)
+			}
+		},
+
+
+		
+
+		
+
+		
+		/**
+		 * 断开设备连接
+		 */
+		disconnectDevice() {
+			if (this.connectedDeviceId) {
+				uni.closeBLEConnection({
+					deviceId: this.connectedDeviceId
+				})
+			}
+		},
+		
+		/**
+		 * 获取信号强度等级
+		 */
+		getSignalLevel(RSSI) {
+			if (RSSI >= -50) return 4
+			if (RSSI >= -60) return 3
+			if (RSSI >= -70) return 2
+			if (RSSI >= -80) return 1
+			return 0
+		},
+		
+		/**
+		 * 格式化时间
+		 */
+		formatTime(timestamp) {
+			const date = new Date(timestamp)
+			return date.toLocaleTimeString()
+		},
+		
+		/**
+		 * 停止数据定时器
+		 */
+		stopDataTimer() {
+			if (this.dataTimer) {
+				clearInterval(this.dataTimer)
+				this.dataTimer = null
+			}
+		},
+
+		/**
+		 * 跳转到蓝牙数据页面
+		 */
+		goToBluetoothData() {
+			uni.navigateTo({
+				url: '/pages/monitor/index'
+			})
+		}
+	}
+}
+</script>
+
+<style>
+/* 数据卡片样式 */
+.card-header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	margin-bottom: 30rpx;
+	padding-bottom: 20rpx;
+	border-bottom: 2rpx solid #f0f0f0;
+}
+
+.card-title {
+	font-size: 32rpx;
+	font-weight: bold;
+	color: #333;
+}
+
+.status-indicator {
+	padding: 8rpx 16rpx;
+	border-radius: 20rpx;
+	background: #FFF3E0;
+	border: 1rpx solid #F8D8B3;
+}
+
+.status-indicator.fresh {
+	background: #E8F5E8;
+	border-color: #CDE8CD;
+}
+
+.status-text {
+	font-size: 22rpx;
+	color: #E65100;
+}
+
+.status-indicator.fresh .status-text {
+	color: #2E7D32;
+}
+
+/* 协议数据样式 */
+.protocol-data {
+	display: flex;
+	flex-direction: column;
+	gap: 30rpx;
+}
+
+.section-title {
+	font-size: 28rpx;
+	font-weight: bold;
+	color: #333;
+	margin-bottom: 20rpx;
+	padding-left: 16rpx;
+	border-left: 4rpx solid #2196F3;
+}
+
+/* 患者信息网格 */
+.info-grid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 16rpx;
+}
+
+.info-item {
+	padding: 16rpx;
+	background: #f8f9fa;
+	border-radius: 8rpx;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+
+.info-label {
+	font-size: 22rpx;
+	color: #666;
+	margin-bottom: 8rpx;
+}
+
+.info-value {
+	font-size: 26rpx;
+	font-weight: bold;
+	color: #333;
+}
+
+/* 主要指标突出显示 */
+.data-item.primary {
+	background: linear-gradient(135deg, #E3F2FD, #F3E5F5);
+	border: 2rpx solid #2196F3;
+}
+
+.data-item.primary .data-value {
+	color: #1976D2;
+	font-size: 40rpx;
+}
+
+/* 详细指标区域 */
+.detailed-metrics .data-grid {
+	grid-template-columns: 1fr;
+	gap: 12rpx;
+}
+
+.detailed-metrics .data-item {
+	padding: 16rpx 20rpx;
+	background: #fafafa;
+	border-left: 3rpx solid #FF9800;
+}
+
+.detailed-metrics .data-label {
+	font-size: 24rpx;
+}
+
+.detailed-metrics .data-value {
+	font-size: 32rpx;
+	color: #FF9800;
+}
+
+/* 设备信息样式 */
+.device-info .info-grid {
+	grid-template-columns: 1fr;
+	gap: 12rpx;
+}
+
+.device-info .info-item {
+	flex-direction: row;
+	justify-content: space-between;
+	background: #f0f8ff;
+	border: 1rpx solid #e1f5fe;
+}
+
+.device-info .info-label {
+	margin-bottom: 0;
+	color: #1976D2;
+}
+
+.device-info .info-value {
+	color: #333;
+	font-family: monospace;
+}
+
+/* 二进制数据兼容样式 */
+.binary-data .data-grid {
+	grid-template-columns: 1fr 1fr;
+	gap: 20rpx;
+}
+
+.data-meta { display:flex; align-items:center; gap: 12rpx; }
+.status-chip { font-size:20rpx; padding: 4rpx 10rpx; border-radius: 12rpx; }
+.status-chip.fresh { background:#E8F5E8; color:#2E7D32; border:1rpx solid #CDE8CD; }
+.status-chip.stale { background:#FFF3E0; color:#E65100; border:1rpx solid #F8D8B3; }
+.container {
+	padding: 20rpx;
+	background-color: #f5f5f5;
+	min-height: 100vh;
+}
+
+.header {
+	text-align: center;
+	margin-bottom: 40rpx;
+}
+
+.logo {
+	width: 120rpx;
+	height: 120rpx;
+	margin-bottom: 20rpx;
+}
+
+.title {
+	display: block;
+	font-size: 36rpx;
+	font-weight: bold;
+	color: #333;
+	margin-bottom: 10rpx;
+}
+
+.subtitle {
+	display: block;
+	font-size: 24rpx;
+	color: #666;
+}
+
+.bluetooth-status {
+	margin-bottom: 30rpx;
+}
+
+.status-card {
+	display: flex;
+	align-items: center;
+	background: white;
+	border-radius: 16rpx;
+	padding: 30rpx;
+	box-shadow: 0 2rpx 8rpx rgba(0,0,0,0.1);
+}
+
+.status-card.connected {
+	border-left: 8rpx solid #4CAF50;
+}
+
+.status-card.disconnected {
+	border-left: 8rpx solid #FF5722;
+}
+
+.status-icon {
+	margin-right: 20rpx;
+	font-size: 48rpx;
+}
+
+.status-icon.connected {
+	color: #4CAF50;
+}
+
+.status-icon.disconnected {
+	color: #FF5722;
+}
+
+.status-info {
+	flex: 1;
+}
+
+.status-title {
+	display: block;
+	font-size: 28rpx;
+	font-weight: bold;
+	color: #333;
+	margin-bottom: 8rpx;
+}
+
+.status-device {
+	display: block;
+	font-size: 24rpx;
+	color: #666;
+}
+
+.action-buttons {
+	display: flex;
+	flex-direction: column;
+	gap: 20rpx;
+	margin-bottom: 30rpx;
+}
+
+.button-row {
+	display: flex;
+	gap: 20rpx;
+}
+
+.button-row .btn {
+	flex: 1;
+}
+.env-warning {
+	color: #FF5722;
+	font-size: 24rpx;
+}
+.btn {
+	padding: 24rpx;
+	border-radius: 12rpx;
+	font-size: 28rpx;
+	background-color: #3cc51f;
+	color: white;
+}
+.debug-panel { background: white; border-radius: 16rpx; padding: 20rpx; box-shadow: 0 2rpx 8rpx rgba(0,0,0,0.1); margin-top: 20rpx; }
+.debug-scroll { max-height: 300rpx; }
+.debug-item { padding: 10rpx 0; border-bottom: 1rpx solid #eee; }
+.debug-text { font-size: 22rpx; color: #555; word-break: break-all; }
+
+.btn:disabled {
+	opacity: 0.6;
+}
+
+.btn-primary {
+	background: linear-gradient(135deg, #2196F3, #1976D2);
+}
+
+.btn-success {
+	background: linear-gradient(135deg, #4CAF50, #388E3C);
+}
+
+.btn-info {
+	background: linear-gradient(135deg, #00BCD4, #0097A7);
+}
+
+.btn-danger {
+	background: linear-gradient(135deg, #F44336, #D32F2F);
+}
+
+.device-list {
+	background: white;
+	border-radius: 16rpx;
+	padding: 20rpx;
+	margin-bottom: 30rpx;
+	box-shadow: 0 2rpx 8rpx rgba(0,0,0,0.1);
+}
+
+.list-header {
+	margin-bottom: 20rpx;
+}
+
+.list-title {
+	font-size: 28rpx;
+	font-weight: bold;
+	color: #333;
+}
+
+.device-scroll {
+	max-height: 300rpx;
+}
+
+.device-scroll.enhanced {
+	max-height: 400rpx;
+	border: 1rpx solid #e0e0e0;
+	border-radius: 8rpx;
+}
+
+.device-item {
+	display: flex;
+	align-items: center;
+	padding: 20rpx;
+	border-bottom: 1rpx solid #eee;
+	position: relative;
+}
+
+.device-item:last-child {
+	border-bottom: none;
+}
+
+.device-info {
+	flex: 1;
+}
+
+.device-name {
+	display: block;
+	font-size: 28rpx;
+	font-weight: bold;
+	color: #333;
+	margin-bottom: 8rpx;
+}
+.tags { display:flex; gap: 8rpx; margin-bottom: 8rpx; }
+.badge { font-size: 20rpx; padding: 2rpx 8rpx; border-radius: 12rpx; }
+.badge-copd { background:#FFF0F0; color:#D32F2F; border: 1rpx solid #F8BFBF; }
+.badge-connectable { background:#E3F2FD; color:#1565C0; border: 1rpx solid #BBDEFB; }
+
+.device-id {
+	display: block;
+	font-size: 20rpx;
+	color: #999;
+}
+
+.device-signal {
+	text-align: center;
+	margin-right: 20rpx;
+}
+
+.signal-text {
+	display: block;
+	font-size: 20rpx;
+	color: #666;
+	margin-bottom: 8rpx;
+}
+
+.signal-bars {
+	display: flex;
+	gap: 4rpx;
+}
+
+.bar {
+	width: 6rpx;
+	height: 16rpx;
+	background: #ddd;
+	border-radius: 3rpx;
+}
+
+.bar.active {
+	background: #4CAF50;
+}
+
+.connect-status {
+	position: absolute;
+	top: 20rpx;
+	right: 20rpx;
+}
+
+.connected-text {
+	font-size: 20rpx;
+	color: #4CAF50;
+	background: #E8F5E8;
+	padding: 4rpx 12rpx;
+	border-radius: 12rpx;
+}
+
+.data-display {
+	margin-bottom: 30rpx;
+}
+
+.data-card {
+	background: white;
+	border-radius: 16rpx;
+	padding: 30rpx;
+	box-shadow: 0 2rpx 8rpx rgba(0,0,0,0.1);
+}
+
+.data-header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	margin-bottom: 20rpx;
+}
+
+.data-title {
+	font-size: 28rpx;
+	font-weight: bold;
+	color: #333;
+}
+
+.data-time {
+	font-size: 20rpx;
+	color: #999;
+}
+
+.data-grid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 20rpx;
+}
+
+.data-item {
+	text-align: center;
+	padding: 20rpx;
+	background: #f8f9fa;
+	border-radius: 12rpx;
+}
+
+.data-label {
+	display: block;
+	font-size: 24rpx;
+	color: #666;
+	margin-bottom: 8rpx;
+}
+
+.data-value {
+	display: block;
+	font-size: 36rpx;
+	font-weight: bold;
+	color: #2196F3;
+	margin-bottom: 4rpx;
+}
+
+.data-unit {
+	display: block;
+	font-size: 20rpx;
+	color: #999;
+}
+</style>

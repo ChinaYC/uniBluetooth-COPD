@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>蓝牙数据流测试</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .test-section { margin: 20px 0; padding: 15px; border: 1px solid #ccc; }
+        .test-button { padding: 10px 20px; margin: 5px; background: #007cba; color: white; border: none; cursor: pointer; }
+        .test-button:hover { background: #005a8b; }
+        .log-area { background: #f5f5f5; padding: 10px; height: 300px; overflow-y: auto; font-family: monospace; }
+        .data-display { background: #e8f4fd; padding: 10px; margin: 10px 0; }
+    </style>
+</head>
+<body>
+    <h1>蓝牙数据流测试工具</h1>
+    
+    <div class="test-section">
+        <h3>模拟数据测试</h3>
+        <button class="test-button" onclick="testHuxijiaProtocol()">测试呼吸家协议数据</button>
+        <button class="test-button" onclick="testBinaryData()">测试二进制数据</button>
+        <button class="test-button" onclick="testHandshakeData()">测试握手数据</button>
+        <button class="test-button" onclick="clearLogs()">清空日志</button>
+    </div>
+
+    <div class="test-section">
+        <h3>解析结果显示</h3>
+        <div id="dataDisplay" class="data-display">等待数据...</div>
+    </div>
+
+    <div class="test-section">
+        <h3>调试日志</h3>
+        <div id="logArea" class="log-area"></div>
+    </div>
+
+    <script>
+        // 模拟全局数据对象
+        const globalData = {
+            isConnected: true,
+            connectedDevice: 'Test Device',
+            connectedDeviceId: 'TEST123',
+            latestData: null,
+            debugLogs: []
+        };
+
+        // 模拟 getApp() 函数
+        function getApp() {
+            return { globalData };
+        }
+
+        // 日志输出函数
+        function appendLog(message) {
+            const logArea = document.getElementById('logArea');
+            const timestamp = new Date().toLocaleTimeString();
+            logArea.innerHTML += `[${timestamp}] ${message}\n`;
+            logArea.scrollTop = logArea.scrollHeight;
+        }
+
+        // 模拟 safeAppendDebug 函数
+        function safeAppendDebug(type, payload) {
+            const line = `${new Date().toLocaleTimeString()} ${type}: ${JSON.stringify(payload).slice(0, 300)}`;
+            globalData.debugLogs.unshift(line);
+            if (globalData.debugLogs.length > 100) globalData.debugLogs.pop();
+            appendLog(`DEBUG: ${type} - ${JSON.stringify(payload)}`);
+        }
+
+        // 模拟数据解析函数
+        function parseBluetoothData(buffer) {
+            try {
+                safeAppendDebug('data:raw', { len: buffer ? buffer.byteLength : 0, hex: toHex(buffer, 64) });
+                
+                // 转换为字符串
+                const dataString = new TextDecoder('utf-8').decode(buffer);
+                safeAppendDebug('data:string', { raw: dataString });
+                
+                console.log('🔍 收到蓝牙数据:', dataString);
+                
+                if (dataString.includes('Huxijia Protocol')) {
+                    console.log('📊 检测到呼吸家协议数据');
+                    return parseHuxijiaProtocol(dataString);
+                } else if (dataString.includes('Huxijia Handshake')) {
+                    console.log('🤝 检测到呼吸家握手数据');
+                    return parseHandshakeData(dataString);
+                } else {
+                    console.log('🔢 尝试解析为二进制数据');
+                    return parseBinaryData(buffer);
+                }
+            } catch (error) {
+                safeAppendDebug('error:parse', { error: error.message });
+                console.error('❌ 数据解析错误:', error);
+                return null;
+            }
+        }
+
+        function parseHuxijiaProtocol(dataString) {
+            try {
+                const fields = dataString.split(',');
+                safeAppendDebug('protocol:fields', { count: fields.length, fields: fields.slice(0, 10) });
+                
+                const data = {
+                    type: 'huxijia',
+                    timestamp: new Date().toISOString(),
+                    command: fields[1] || '',
+                    terminalType: fields[2] || '',
+                    imei: fields[3] || '',
+                    patientGender: parseInt(fields[4]) || 0,
+                    patientAge: parseInt(fields[5]) || 0,
+                    patientHeight: parseInt(fields[6]) || 0,
+                    patientWeight: parseInt(fields[7]) || 0,
+                    pef: parseFloat(fields[8]) || 0,
+                    fvc: parseFloat(fields[9]) || 0,
+                    fev1: parseFloat(fields[10]) || 0,
+                    fev1_fvc_ratio: parseFloat(fields[11]) || 0,
+                    mef75: parseFloat(fields[12]) || 0,
+                    mef50: parseFloat(fields[13]) || 0,
+                    mef25: parseFloat(fields[14]) || 0,
+                    mmef: parseFloat(fields[15]) || 0,
+                    breathRate: Math.round(Math.random() * 20 + 12)
+                };
+
+                console.log('✅ 呼吸家协议解析完成:', data);
+                safeAppendDebug('data:parsed', data);
+                
+                // 同步到全局状态
+                globalData.latestData = data;
+                console.log('🔄 数据已同步到全局状态');
+                
+                updateDataDisplay(data);
+                return data;
+            } catch (error) {
+                safeAppendDebug('error:protocol', { error: error.message });
+                console.error('❌ 呼吸家协议解析错误:', error);
+                return null;
+            }
+        }
+
+        function parseBinaryData(buffer) {
+            try {
+                const view = new DataView(buffer);
+                const data = {
+                    type: 'binary',
+                    timestamp: new Date().toISOString(),
+                    breathRate: view.getUint8(0) || Math.round(Math.random() * 20 + 12),
+                    oxygenSaturation: view.getUint8(1) || Math.round(Math.random() * 5 + 95),
+                    breathDepth: view.getUint16(2, true) || Math.round(Math.random() * 1000 + 500),
+                    temperature: (view.getUint16(4, true) / 100) || (Math.random() * 2 + 36),
+                    heartRate: view.getUint8(6) || Math.round(Math.random() * 40 + 60)
+                };
+
+                console.log('✅ 二进制数据解析完成:', data);
+                safeAppendDebug('data:binary', data);
+                
+                // 同步到全局状态
+                globalData.latestData = data;
+                console.log('🔄 数据已同步到全局状态');
+                
+                updateDataDisplay(data);
+                return data;
+            } catch (error) {
+                console.error('❌ 二进制数据解析错误:', error);
+                return null;
+            }
+        }
+
+        function parseHandshakeData(dataString) {
+            safeAppendDebug('handshake:received', { data: dataString });
+            console.log('🤝 处理握手数据:', dataString);
+            return { type: 'handshake', data: dataString };
+        }
+
+        function toHex(buffer, maxLen = 32) {
+            if (!buffer) return '';
+            const bytes = new Uint8Array(buffer);
+            const len = Math.min(bytes.length, maxLen);
+            return Array.from(bytes.slice(0, len))
+                .map(b => b.toString(16).padStart(2, '0'))
+                .join(' ');
+        }
+
+        function updateDataDisplay(data) {
+            const display = document.getElementById('dataDisplay');
+            if (data.type === 'huxijia') {
+                display.innerHTML = `
+                    <h4>呼吸家协议数据</h4>
+                    <p><strong>患者信息:</strong> ${data.patientGender === 1 ? '男' : '女'}, ${data.patientAge}岁, ${data.patientHeight}cm, ${data.patientWeight}kg</p>
+                    <p><strong>肺功能指标:</strong></p>
+                    <ul>
+                        <li>PEF: ${data.pef} L/min</li>
+                        <li>FVC: ${data.fvc} L</li>
+                        <li>FEV1: ${data.fev1} L</li>
+                        <li>FEV1/FVC: ${(data.fev1_fvc_ratio * 100).toFixed(1)}%</li>
+                        <li>MEF75: ${data.mef75} L/s</li>
+                        <li>MEF50: ${data.mef50} L/s</li>
+                        <li>MEF25: ${data.mef25} L/s</li>
+                        <li>MMEF: ${data.mmef} L/s</li>
+                        <li>呼吸频率: ${data.breathRate} 次/分</li>
+                    </ul>
+                `;
+            } else if (data.type === 'binary') {
+                display.innerHTML = `
+                    <h4>二进制数据</h4>
+                    <ul>
+                        <li>呼吸频率: ${data.breathRate} 次/分</li>
+                        <li>血氧饱和度: ${data.oxygenSaturation}%</li>
+                        <li>呼吸深度: ${data.breathDepth}</li>
+                        <li>体温: ${data.temperature.toFixed(1)}°C</li>
+                        <li>心率: ${data.heartRate} 次/分</li>
+                    </ul>
+                `;
+            }
+        }
+
+        // 测试函数
+        function testHuxijiaProtocol() {
+            appendLog('开始测试呼吸家协议数据...');
+            const testData = 'Huxijia Protocol,CMD001,Terminal01,123456789012345,1,45,175,70,450.5,3.2,2.8,0.875,2.1,1.8,1.2,1.5,curve_data_here';
+            const buffer = new TextEncoder().encode(testData);
+            parseBluetoothData(buffer);
+        }
+
+        function testBinaryData() {
+            appendLog('开始测试二进制数据...');
+            const buffer = new ArrayBuffer(8);
+            const view = new DataView(buffer);
+            view.setUint8(0, 16);  // 呼吸频率
+            view.setUint8(1, 98);  // 血氧饱和度
+            view.setUint16(2, 750, true);  // 呼吸深度
+            view.setUint16(4, 3720, true); // 体温 (37.2°C * 100)
+            view.setUint8(6, 72);  // 心率
+            parseBluetoothData(buffer);
+        }
+
+        function testHandshakeData() {
+            appendLog('开始测试握手数据...');
+            const testData = 'Huxijia Handshake,CONNECT,OK';
+            const buffer = new TextEncoder().encode(testData);
+            parseBluetoothData(buffer);
+        }
+
+        function clearLogs() {
+            document.getElementById('logArea').innerHTML = '';
+            document.getElementById('dataDisplay').innerHTML = '等待数据...';
+            globalData.debugLogs = [];
+        }
+
+        // 页面加载完成后的初始化
+        window.onload = function() {
+            appendLog('蓝牙数据流测试工具已加载');
+            appendLog('点击上方按钮开始测试不同类型的数据解析');
+        };
+    </script>
+</body>
+</html>

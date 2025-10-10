@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>蓝牙数据监控测试</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .title {
+            font-size: 24px;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 10px;
+        }
+        .subtitle {
+            font-size: 14px;
+            color: #666;
+        }
+        .status-card {
+            display: flex;
+            align-items: center;
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            border-left: 4px solid #4CAF50;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .status-icon {
+            margin-right: 15px;
+            font-size: 32px;
+        }
+        .status-info {
+            flex: 1;
+        }
+        .status-title {
+            font-size: 18px;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 5px;
+        }
+        .status-device {
+            font-size: 14px;
+            color: #666;
+        }
+        .data-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+        .data-card {
+            background: white;
+            border-radius: 8px;
+            padding: 15px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+        .data-label {
+            font-size: 14px;
+            color: #666;
+            margin-bottom: 8px;
+        }
+        .data-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 5px;
+        }
+        .data-unit {
+            font-size: 12px;
+            color: #999;
+        }
+        .debug-panel {
+            background: #f8f8f8;
+            border-radius: 8px;
+            padding: 15px;
+            margin-top: 20px;
+        }
+        .debug-title {
+            font-size: 16px;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 10px;
+        }
+        .debug-log {
+            font-size: 12px;
+            color: #666;
+            margin-bottom: 5px;
+            padding: 5px;
+            background: white;
+            border-radius: 4px;
+            font-family: monospace;
+        }
+        .btn {
+            display: inline-block;
+            padding: 10px 20px;
+            background: #007AFF;
+            color: white;
+            text-decoration: none;
+            border-radius: 5px;
+            margin: 5px;
+            cursor: pointer;
+        }
+        .btn-danger {
+            background: #FF3B30;
+        }
+        .btn:hover {
+            opacity: 0.8;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="title">蓝牙数据监控</div>
+            <div class="subtitle">实时监测数据</div>
+        </div>
+
+        <div class="status-card">
+            <div class="status-icon">📡</div>
+            <div class="status-info">
+                <div class="status-title">设备已连接</div>
+                <div class="status-device">COPD-Device-001</div>
+            </div>
+        </div>
+
+        <div class="data-grid">
+            <div class="data-card">
+                <div class="data-label">呼吸频率</div>
+                <div class="data-value">16</div>
+                <div class="data-unit">次/分钟</div>
+            </div>
+            <div class="data-card">
+                <div class="data-label">血氧饱和度</div>
+                <div class="data-value">98</div>
+                <div class="data-unit">%</div>
+            </div>
+            <div class="data-card">
+                <div class="data-label">心率</div>
+                <div class="data-value">72</div>
+                <div class="data-unit">次/分钟</div>
+            </div>
+            <div class="data-card">
+                <div class="data-label">体温</div>
+                <div class="data-value">36.5</div>
+                <div class="data-unit">°C</div>
+            </div>
+        </div>
+
+        <div style="text-align: center; margin: 20px 0;">
+            <a href="#" class="btn">扫描设备</a>
+            <a href="#" class="btn btn-danger">断开连接</a>
+            <a href="#" class="btn">返回首页</a>
+        </div>
+
+        <div class="debug-panel">
+            <div class="debug-title">调试日志</div>
+            <div class="debug-log">15:09:23 data:raw {"len":16,"hex":"55 AA 00 10 00 62 00 98 00 32 01 48 00 00 00 BB"}</div>
+            <div class="debug-log">15:09:23 data:parsed {"timestamp":1733748563000,"breathRate":16,"oxygenSat":98,"breathDepth":50,"temperature":36.5,"heartRate":72}</div>
+            <div class="debug-log">15:09:22 notify {"serviceId":"FFF0","characteristicId":"FFF1","len":16,"hex":"55 AA 00 10 00 62 00 98 00 32 01 48 00 00 00 BB"}</div>
+        </div>
+    </div>
+
+    <script>
+        // 模拟实时数据更新
+        function updateData() {
+            const dataCards = document.querySelectorAll('.data-value');
+            const breathRate = 15 + Math.floor(Math.random() * 5);
+            const oxygenSat = 95 + Math.floor(Math.random() * 5);
+            const heartRate = 70 + Math.floor(Math.random() * 10);
+            const temperature = (36.0 + Math.random() * 1.0).toFixed(1);
+
+            dataCards[0].textContent = breathRate;
+            dataCards[1].textContent = oxygenSat;
+            dataCards[2].textContent = heartRate;
+            dataCards[3].textContent = temperature;
+
+            // 添加新的调试日志
+            const debugPanel = document.querySelector('.debug-panel');
+            const newLog = document.createElement('div');
+            newLog.className = 'debug-log';
+            const now = new Date().toLocaleTimeString();
+            newLog.textContent = `${now} data:parsed {"breathRate":${breathRate},"oxygenSat":${oxygenSat},"heartRate":${heartRate},"temperature":${temperature}}`;
+            debugPanel.appendChild(newLog);
+
+            // 保持日志数量
+            const logs = debugPanel.querySelectorAll('.debug-log');
+            if (logs.length > 10) {
+                logs[0].remove();
+            }
+        }
+
+        // 每3秒更新一次数据
+        setInterval(updateData, 3000);
+
+        // 按钮事件处理
+        document.querySelectorAll('.btn').forEach(btn => {
+            btn.addEventListener('click', function(e) {
+                e.preventDefault();
+                const text = this.textContent;
+                if (text === '断开连接') {
+                    alert('断开连接功能已触发');
+                } else if (text === '扫描设备') {
+                    alert('扫描设备功能已触发');
+                } else if (text === '返回首页') {
+                    alert('返回首页功能已触发');
+                }
+            });
+        });
+    </script>
+</body>
+</html>
