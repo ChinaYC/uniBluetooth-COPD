@@ -1,5 +1,104 @@
 <template>
 	<view class="container">
+		<!-- 数据展示区域 - 移到最上面 -->
+		<view class="data-display" v-if="latestData">
+			<!-- 最新数据卡片 -->
+			<view class="data-card">
+				<view class="card-header">
+					<text class="card-title">📊 实时测量数据</text>
+					<view class="status-indicator" :class="{ fresh: isDataFresh }">
+						<text class="status-text">{{ dataStatusText }}</text>
+					</view>
+				</view>
+				
+				<!-- 呼吸家协议数据展示 -->
+				<view v-if="latestData.lungFunction" class="protocol-data">
+					<!-- 主要肺功能指标 -->
+					<view class="lung-function">
+						<text class="section-title">🫁 核心指标</text>
+						<view class="data-grid">
+							<view class="data-item primary">
+								<text class="data-label">峰流速值 (PEF)</text>
+								<text class="data-value">{{ latestData.lungFunction.pef }}</text>
+								<text class="data-unit">L/min</text>
+							</view>
+							
+							<view class="data-item primary">
+								<text class="data-label">用力呼气第一秒流量 (FEV1)</text>
+								<text class="data-value">{{ latestData.lungFunction.fev1 }}</text>
+								<text class="data-unit">L</text>
+							</view>
+							
+							<view class="data-item primary">
+								<text class="data-label">用力呼气流量 (FVC)</text>
+								<text class="data-value">{{ latestData.lungFunction.fvc }}</text>
+								<text class="data-unit">L</text>
+							</view>
+							
+							<view class="data-item" v-if="latestData.derived?.fev1_fvc_ratio">
+								<text class="data-label">FEV1/FVC比值</text>
+								<text class="data-value">{{ latestData.derived.fev1_fvc_ratio }}</text>
+								<text class="data-unit">%</text>
+							</view>
+						</view>
+					</view>
+					
+					<!-- 患者信息 -->
+					<view class="patient-info" v-if="latestData.patientInfo">
+						<text class="section-title">👤 患者信息</text>
+						<view class="info-grid">
+							<view class="info-item">
+								<text class="info-label">性别</text>
+								<text class="info-value">{{ latestData.patientInfo.gender }}</text>
+							</view>
+							<view class="info-item">
+								<text class="info-label">年龄</text>
+								<text class="info-value">{{ latestData.patientInfo.age }}岁</text>
+							</view>
+							<view class="info-item">
+								<text class="info-label">身高</text>
+								<text class="info-value">{{ latestData.patientInfo.height }}cm</text>
+							</view>
+							<view class="info-item">
+								<text class="info-label">体重</text>
+								<text class="info-value">{{ latestData.patientInfo.weight }}kg</text>
+							</view>
+						</view>
+					</view>
+				</view>
+				
+				<!-- 二进制格式数据展示（兼容模式） -->
+				<view v-else class="binary-data">
+					<text class="section-title">📈 生命体征</text>
+					<view class="data-grid">
+						<view class="data-item">
+							<text class="data-label">呼吸频率</text>
+							<text class="data-value">{{ latestData.breathRate || 0 }}</text>
+							<text class="data-unit">次/分</text>
+						</view>
+						
+						<view class="data-item">
+							<text class="data-label">血氧饱和度</text>
+							<text class="data-value">{{ latestData.oxygenSat || 0 }}</text>
+							<text class="data-unit">%</text>
+						</view>
+						
+						<view class="data-item">
+							<text class="data-label">心率</text>
+							<text class="data-value">{{ latestData.heartRate || 0 }}</text>
+							<text class="data-unit">次/分</text>
+						</view>
+						
+						<view class="data-item">
+							<text class="data-label">体温</text>
+							<text class="data-value">{{ latestData.temperature || 0 }}</text>
+							<text class="data-unit">°C</text>
+						</view>
+					</view>
+				</view>
+			</view>
+		</view>
+		
 		<!-- 标题区域 -->
 		<view class="header">
 			<image class="logo" src="/static/logo.png"></image>
@@ -16,6 +115,15 @@
 				<view class="status-info">
 					<text class="status-title">{{ isConnected ? '已连接' : '未连接' }}</text>
 					<text class="status-device">{{ connectedDevice || '无设备' }}</text>
+					<!-- 增强版功能状态显示 -->
+					<view class="enhanced-status" v-if="bluetooth.reconnectAttempts > 0 || boundDevices.length > 0">
+						<text class="reconnect-info" v-if="bluetooth.reconnectAttempts > 0">
+							重连次数: {{ bluetooth.reconnectAttempts }}
+						</text>
+						<text class="bound-devices-info" v-if="boundDevices.length > 0">
+							绑定设备: {{ boundDevices.length }}个
+						</text>
+					</view>
 				</view>
 			</view>
 		</view>
@@ -29,10 +137,8 @@
 				<button class="btn btn-danger" @click="disconnectDevice" v-if="isConnected" :disabled="!isConnected">
 					断开连接
 				</button>
-			</view>
-			<view class="button-row">
-				<button class="btn btn-info" @click="goToBluetoothData">
-					查看蓝牙数据
+				<button class="btn btn-warning" @click="reconnectDevice" v-if="!isConnected && lastConnectedDevice" :disabled="bluetooth.isConnecting">
+					{{ bluetooth.isConnecting ? '重连中...' : '重连设备' }}
 				</button>
 			</view>
 			<view class="env-warning" v-if="!isBluetoothSupported">
@@ -75,157 +181,69 @@
 			</scroll-view>
 		</view>
 		
-		<!-- 数据展示区域 -->
-		<view class="data-display" v-if="latestData">
-			<!-- 最新数据卡片 -->
+		<!-- 详细数据展示区域 -->
+		<view class="detailed-data-display" v-if="latestData && latestData.lungFunction">
+			<!-- 详细指标卡片 -->
 			<view class="data-card">
 				<view class="card-header">
-					<text class="card-title">最新数据</text>
-					<view class="status-indicator" :class="{ fresh: isDataFresh }">
-						<text class="status-text">{{ dataStatusText }}</text>
-					</view>
+					<text class="card-title">📋 详细指标</text>
 				</view>
 				
-				<!-- 呼吸家协议数据展示 -->
-				<view v-if="latestData.lungFunction" class="protocol-data">
-					<!-- 患者信息 -->
-					<view class="patient-info" v-if="latestData.patientInfo">
-						<text class="section-title">患者信息</text>
-						<view class="info-grid">
-							<view class="info-item">
-								<text class="info-label">性别</text>
-								<text class="info-value">{{ latestData.patientInfo.gender }}</text>
-							</view>
-							<view class="info-item">
-								<text class="info-label">年龄</text>
-								<text class="info-value">{{ latestData.patientInfo.age }}岁</text>
-							</view>
-							<view class="info-item">
-								<text class="info-label">身高</text>
-								<text class="info-value">{{ latestData.patientInfo.height }}cm</text>
-							</view>
-							<view class="info-item">
-								<text class="info-label">体重</text>
-								<text class="info-value">{{ latestData.patientInfo.weight }}kg</text>
-							</view>
-						</view>
-					</view>
-					
-					<!-- 主要肺功能指标 -->
-					<view class="lung-function">
-						<text class="section-title">肺功能指标</text>
-						<view class="data-grid">
-							<view class="data-item primary">
-								<text class="data-label">峰流速值 (PEF)</text>
-								<text class="data-value">{{ latestData.lungFunction.pef }}</text>
-								<text class="data-unit">L/min</text>
-							</view>
-							
-							<view class="data-item primary">
-								<text class="data-label">用力呼气第一秒流量 (FEV1)</text>
-								<text class="data-value">{{ latestData.lungFunction.fev1 }}</text>
-								<text class="data-unit">L</text>
-							</view>
-							
-							<view class="data-item primary">
-								<text class="data-label">用力呼气流量 (FVC)</text>
-								<text class="data-value">{{ latestData.lungFunction.fvc }}</text>
-								<text class="data-unit">L</text>
-							</view>
-							
-							<view class="data-item" v-if="latestData.derived?.fev1_fvc_ratio">
-								<text class="data-label">FEV1/FVC比值</text>
-								<text class="data-value">{{ latestData.derived.fev1_fvc_ratio }}</text>
-								<text class="data-unit">%</text>
-							</view>
-						</view>
-					</view>
-					
-					<!-- 详细呼气流速指标 -->
-					<view class="detailed-metrics">
-						<text class="section-title">详细指标</text>
-						<view class="data-grid">
-							<view class="data-item">
-								<text class="data-label">75%肺活量呼气流速 (MEF75)</text>
-								<text class="data-value">{{ latestData.lungFunction.mef75 }}</text>
-								<text class="data-unit">L/s</text>
-							</view>
-							
-							<view class="data-item">
-								<text class="data-label">50%肺活量呼气流速 (MEF50)</text>
-								<text class="data-value">{{ latestData.lungFunction.mef50 }}</text>
-								<text class="data-unit">L/s</text>
-							</view>
-							
-							<view class="data-item">
-								<text class="data-label">25%肺活量呼气流速 (MEF25)</text>
-								<text class="data-value">{{ latestData.lungFunction.mef25 }}</text>
-								<text class="data-unit">L/s</text>
-							</view>
-							
-							<view class="data-item">
-								<text class="data-label">平均呼气流速 (MMEF)</text>
-								<text class="data-value">{{ latestData.lungFunction.mmef }}</text>
-								<text class="data-unit">L/s</text>
-							</view>
-							
-							<view class="data-item" v-if="latestData.derived?.breathRate">
-								<text class="data-label">估算呼吸频率</text>
-								<text class="data-value">{{ latestData.derived.breathRate }}</text>
-								<text class="data-unit">次/分</text>
-							</view>
-						</view>
-					</view>
-					
-					<!-- 设备信息 -->
-					<view class="device-info" v-if="latestData.deviceInfo">
-						<text class="section-title">设备信息</text>
-						<view class="info-grid">
-							<view class="info-item">
-								<text class="info-label">设备IMEI</text>
-								<text class="info-value">{{ latestData.deviceInfo.imei }}</text>
-							</view>
-							<view class="info-item">
-								<text class="info-label">协议版本</text>
-								<text class="info-value">{{ latestData.deviceInfo.protocolVersion }}</text>
-							</view>
-							<view class="info-item" v-if="latestData.deviceInfo.dataTime">
-								<text class="info-label">数据时间</text>
-								<text class="info-value">{{ latestData.deviceInfo.dataTime }}</text>
-							</view>
-							<view class="info-item" v-if="latestData.deviceInfo.totalDataCount">
-								<text class="info-label">数据总量</text>
-								<text class="info-value">{{ latestData.deviceInfo.totalDataCount }}条</text>
-							</view>
-						</view>
-					</view>
-				</view>
-				
-				<!-- 二进制格式数据展示（兼容模式） -->
-				<view v-else class="binary-data">
+				<!-- 详细呼气流速指标 -->
+				<view class="detailed-metrics">
+					<text class="section-title">🔬 详细呼气流速</text>
 					<view class="data-grid">
 						<view class="data-item">
-							<text class="data-label">呼吸频率</text>
-							<text class="data-value">{{ latestData.breathRate || 0 }}</text>
+							<text class="data-label">75%肺活量呼气流速 (MEF75)</text>
+							<text class="data-value">{{ latestData.lungFunction.mef75 }}</text>
+							<text class="data-unit">L/s</text>
+						</view>
+						
+						<view class="data-item">
+							<text class="data-label">50%肺活量呼气流速 (MEF50)</text>
+							<text class="data-value">{{ latestData.lungFunction.mef50 }}</text>
+							<text class="data-unit">L/s</text>
+						</view>
+						
+						<view class="data-item">
+							<text class="data-label">25%肺活量呼气流速 (MEF25)</text>
+							<text class="data-value">{{ latestData.lungFunction.mef25 }}</text>
+							<text class="data-unit">L/s</text>
+						</view>
+						
+						<view class="data-item">
+							<text class="data-label">平均呼气流速 (MMEF)</text>
+							<text class="data-value">{{ latestData.lungFunction.mmef }}</text>
+							<text class="data-unit">L/s</text>
+						</view>
+						
+						<view class="data-item" v-if="latestData.derived?.breathRate">
+							<text class="data-label">估算呼吸频率</text>
+							<text class="data-value">{{ latestData.derived.breathRate }}</text>
 							<text class="data-unit">次/分</text>
 						</view>
-						
-						<view class="data-item">
-							<text class="data-label">血氧饱和度</text>
-							<text class="data-value">{{ latestData.oxygenSat || 0 }}</text>
-							<text class="data-unit">%</text>
+					</view>
+				</view>
+				
+				<!-- 设备信息 -->
+				<view class="device-info" v-if="latestData.deviceInfo">
+					<text class="section-title">📱 设备信息</text>
+					<view class="info-grid">
+						<view class="info-item">
+							<text class="info-label">设备IMEI</text>
+							<text class="info-value">{{ latestData.deviceInfo.imei }}</text>
 						</view>
-						
-						<view class="data-item">
-							<text class="data-label">心率</text>
-							<text class="data-value">{{ latestData.heartRate || 0 }}</text>
-							<text class="data-unit">次/分</text>
+						<view class="info-item">
+							<text class="info-label">协议版本</text>
+							<text class="info-value">{{ latestData.deviceInfo.protocolVersion }}</text>
 						</view>
-						
-						<view class="data-item">
-							<text class="data-label">体温</text>
-							<text class="data-value">{{ latestData.temperature || 0 }}</text>
-							<text class="data-unit">°C</text>
+						<view class="info-item" v-if="latestData.deviceInfo.dataTime">
+							<text class="info-label">数据时间</text>
+							<text class="info-value">{{ latestData.deviceInfo.dataTime }}</text>
+						</view>
+						<view class="info-item" v-if="latestData.deviceInfo.totalDataCount">
+							<text class="info-label">数据总量</text>
+							<text class="info-value">{{ latestData.deviceInfo.totalDataCount }}条</text>
 						</view>
 					</view>
 				</view>
@@ -237,9 +255,13 @@
 </template>
 
 <script>
+import { globalData } from '@/utils/globalData.js'
+import EnhancedBluetoothManager from '@/utils/EnhancedBluetoothManager.js'
+
 export default {
 	data() {
 		return {
+			// 蓝牙相关状态
 			isConnected: false,
 			isScanning: false,
 			connectedDevice: '',
@@ -249,16 +271,63 @@ export default {
 			notifyCharacteristicId: '',
 			writeCharacteristicId: '',
 			devices: [],
+			
+			// 增强版蓝牙管理器
+			bluetoothManager: null,
+			bluetooth: {
+				isConnected: false,
+				isScanning: false,
+				isReconnecting: false,
+				connectedDeviceId: '',
+				currentReconnectAttempts: 0,
+				maxReconnectAttempts: 5
+			},
+			boundDevices: [],
+			lastConnectedDevice: null,
+			connectingDeviceId: '',
+			
+			// 数据相关
 			latestData: null,
 			dataTimer: null,
 			// 新增：环境与调试
 			isBluetoothSupported: true,
 			scanPollTimer: null,
-			debugLogs: []
+			debugLogs: [],
+			
+			// 全局数据引用
+			globalData: globalData
 		}
 	},
 	
 	onLoad() {
+		// 初始化增强版蓝牙管理器
+		this.bluetoothManager = new EnhancedBluetoothManager()
+		
+		// 设置数据回调
+		this.bluetoothManager.setDataCallback((data) => {
+			this.latestData = data
+			this.syncToGlobalData()
+		})
+		
+		// 设置状态回调
+		this.bluetoothManager.setStatusCallback((status) => {
+			this.bluetooth = { ...this.bluetooth, ...status }
+			this.isConnected = status.isConnected || false
+			this.isScanning = status.isScanning || false
+			this.connectedDeviceId = status.connectedDeviceId || ''
+			this.connectedDevice = status.connectedDeviceName || ''
+		})
+		
+		// 设置设备列表回调
+		this.bluetoothManager.setDeviceListCallback((devices) => {
+			this.devices = devices
+		})
+		
+		// 设置绑定设备回调
+		this.bluetoothManager.setBoundDevicesCallback((boundDevices) => {
+			this.boundDevices = boundDevices
+		})
+		
 		// 创建全局调试函数，确保在任何上下文中都能正常工作
 		const self = this
 		const g = (typeof globalThis !== 'undefined') ? globalThis : (typeof window !== 'undefined' ? window : (typeof global !== 'undefined' ? global : {}))
@@ -282,6 +351,10 @@ export default {
 		if (typeof this.safeAppendDebug !== 'function') {
 			this.safeAppendDebug = ((typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : {}))).safeAppendDebug
 		}
+		
+		// 初始化蓝牙管理器
+		this.bluetoothManager.initialize()
+		
 		// 提前注册蓝牙监听器，避免未注册导致的通知丢失
 		if (typeof this.startBluetoothListeners === 'function') {
 			this.startBluetoothListeners()
@@ -325,6 +398,15 @@ export default {
 	},
 	
 	methods: {
+		/**
+		 * 重连设备
+		 */
+		reconnectDevice() {
+			if (this.lastConnectedDevice) {
+				this.bluetoothManager.reconnect()
+			}
+		},
+		
 		/**
 		 * 初始化蓝牙适配器
 		 */
@@ -631,83 +713,8 @@ export default {
 		 * 扫描蓝牙设备（加入定位检查与错误提示）
 		 */
 		async scanDevices() {
-			if (!this.isBluetoothSupported) {
-				uni.showModal({ title: '环境不支持', content: '当前为网页预览或不支持的平台，请在App端（Android/iOS）运行进行蓝牙扫描。', showCancel: false })
-				return
-			}
-			if (this.isScanning) return
-			const locationEnabled = await this.checkLocationEnabled()
-			if (!locationEnabled) {
-				uni.showModal({ title: '需要开启定位', content: '扫描蓝牙设备需要开启系统定位服务，请前往设置打开定位。', showCancel: false })
-				return
-			}
-			await this.requestPermissions()
-			// 新增：在扫描前确保蓝牙适配器已初始化
-			const ready = await this.ensureAdapterReady()
-			if (!ready) {
-				this.safeAppendDebug('scan:adapter-not-ready', { code: 10000, msg: 'Bluetooth adapter not initialized' })
-				uni.showToast({ title: '蓝牙未初始化', icon: 'none' })
-				return
-			}
-			
-			const self = this // 保存 this 引用，避免异步回调中丢失上下文
-			this.isScanning = true
-			this.devices = []
-			this.safeAppendDebug('scan:start', {})
-			
-			uni.startBluetoothDevicesDiscovery({
-				allowDuplicatesKey: false,
-				success: () => {
-					uni.showToast({ title: '开始扫描设备', icon: 'none' })
-					setTimeout(() => { self.stopScan() }, 10000)
-					// 设备发现监听
-					uni.onBluetoothDeviceFound((res) => {
-						const list = res.devices || (res.device ? [res.device] : [])
-						// 使用安全的全局函数调用，避免 global 未定义错误
-						const g = (typeof globalThis !== 'undefined') ? globalThis : (typeof window !== 'undefined' ? window : (typeof global !== 'undefined' ? global : {}))
-						if (g && typeof g.safeAppendDebug === 'function') {
-							g.safeAppendDebug('onBluetoothDeviceFound', list)
-						} else if (self && typeof self.safeAppendDebug === 'function') {
-							self.safeAppendDebug('onBluetoothDeviceFound', list)
-						} else {
-							console.log('发现设备:', list)
-						}
-						list.forEach(raw => self.upsertDevice(raw))
-					})
-					// 轮询已发现设备列表（防止某些机型事件遗漏）
-					self.scanPollTimer = setInterval(() => {
-						uni.getBluetoothDevices({
-							success: (res) => {
-								// 使用安全的全局函数调用，避免 global 未定义错误
-								const g = (typeof globalThis !== 'undefined') ? globalThis : (typeof window !== 'undefined' ? window : (typeof global !== 'undefined' ? global : {}))
-								if (g && typeof g.safeAppendDebug === 'function') {
-									g.safeAppendDebug('getBluetoothDevices', res.devices)
-								} else if (self && typeof self.safeAppendDebug === 'function') {
-									self.safeAppendDebug('getBluetoothDevices', res.devices)
-								} else {
-									console.log('轮询设备:', res.devices)
-								}
-								(res.devices || []).forEach(d => self.upsertDevice(d))
-							}
-						})
-					}, 1500)
-				},
-				fail: (err) => {
-					console.error('扫描失败:', err)
-					self.safeAppendDebug('scan:error', err)
-					if (err && (err.code === 10016 || (err.errMsg && /Location services are turned off/i.test(err.errMsg)))) {
-						uni.showModal({
-							title: '需要开启定位',
-							content: '扫描蓝牙设备需要开启系统定位服务。是否前往设置打开定位？',
-							confirmText: '去设置',
-							success: (res) => { if (res.confirm) { self.openLocationSettings() } }
-						})
-					} else {
-						uni.showToast({ title: '扫描失败', icon: 'none' })
-					}
-					self.isScanning = false
-				}
-			})
+			// 使用增强版蓝牙管理器进行扫描
+			await this.bluetoothManager.startScan()
 		},
 		
 		/**
@@ -757,43 +764,8 @@ export default {
 		 * 连接蓝牙设备
 		 */
 		connectDevice(device) {
-			if (this.isConnected) {
-				uni.showToast({
-					title: '请先断开当前设备',
-					icon: 'none'
-				})
-				return
-			}
-			
-			uni.showLoading({
-				title: '连接中...'
-			})
-			
-			uni.createBLEConnection({
-				deviceId: device.deviceId,
-				success: () => {
-					console.log('设备连接成功')
-					this.connectedDeviceId = device.deviceId
-					this.connectedDevice = device.name
-					this.isConnected = true
-					
-					// 获取设备服务
-					this.getDeviceServices(device.deviceId)
-					
-					// 同步连接状态到全局
-					this.syncToGlobalData()
-				},
-				fail: (err) => {
-					console.error('连接失败:', err)
-					uni.showToast({
-						title: '连接失败',
-						icon: 'none'
-					})
-				},
-				complete: () => {
-					uni.hideLoading()
-				}
-			})
+			// 使用增强版蓝牙管理器进行连接
+			this.bluetoothManager.connectDevice(device.deviceId)
 		},
 		
 		/**
@@ -1459,11 +1431,8 @@ export default {
 		 * 断开设备连接
 		 */
 		disconnectDevice() {
-			if (this.connectedDeviceId) {
-				uni.closeBLEConnection({
-					deviceId: this.connectedDeviceId
-				})
-			}
+			// 使用增强版蓝牙管理器进行断开连接
+			this.bluetoothManager.disconnect()
 		},
 		
 		/**
@@ -1493,15 +1462,6 @@ export default {
 				clearInterval(this.dataTimer)
 				this.dataTimer = null
 			}
-		},
-
-		/**
-		 * 跳转到蓝牙数据页面
-		 */
-		goToBluetoothData() {
-			uni.navigateTo({
-				url: '/pages/monitor/index'
-			})
 		}
 	}
 }
@@ -1737,6 +1697,23 @@ export default {
 	color: #666;
 }
 
+/* 增强版功能状态样式 */
+.enhanced-status {
+	margin-top: 8rpx;
+	display: flex;
+	flex-direction: column;
+	gap: 4rpx;
+}
+
+.reconnect-info, .bound-devices-info {
+	font-size: 20rpx;
+	color: #999;
+	background: #f5f5f5;
+	padding: 4rpx 8rpx;
+	border-radius: 8rpx;
+	display: inline-block;
+}
+
 .action-buttons {
 	display: flex;
 	flex-direction: column;
@@ -1786,6 +1763,10 @@ export default {
 
 .btn-danger {
 	background: linear-gradient(135deg, #F44336, #D32F2F);
+}
+
+.btn-warning {
+	background: linear-gradient(135deg, #FF9800, #F57C00);
 }
 
 .device-list {
